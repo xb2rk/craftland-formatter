@@ -1,98 +1,262 @@
-# gitcsv
+# Free Fire Craftland Code Formatter
 
-> **Git-like version control and synchronization between CSV files and Google Sheets.**
+[![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D%201.96-blue.svg)](https://code.visualstudio.com/)
+[![Release](https://img.shields.io/badge/Release-v1.1.2-brightgreen.svg)](https://github.com/xb2rk/craftland-formatter/releases)
+[![Tests](https://img.shields.io/badge/Tests-252%20Passed-success.svg)](tests/)
+[![Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20.mjs)-orange.svg)](package.json)
 
-`gitcsv` brings the intuitive, reliable mental model of Git (`init`, `status`, `diff`, `push`, `pull`, `sync`, `restore`, `undo`) to game design tables and Google Sheets.
-
----
-
-## Highlights
-
-* **Git Mental Model**: Familiar commands like `status -s`, `diff`, `push`, `pull`, `sync` (3-way merge), `restore`, and `undo`.
-* **Zero-.env Friction**: Automatically initializes and manages `.gitcsv/config.json`. No manual `.env` file required.
-* **Flexible Google Auth**: Supports both **OAuth 2.0** (browser sign-in) and **Service Accounts** (key file or directly pasted JSON).
-* **Safe Transactions**: Write-ahead logging (WAL) in SQLite (`.gitcsv/state.db`) + Project FileLock + post-write verification before advancing BASE.
-* **Auto-Discovery**: `gitcsv init` scans Google Sheet tabs and local CSV files to generate 1-to-1 table mappings automatically.
-* **Rich Terminal UI**: Beautiful ANSI tables, colored cell diffs, progress spinners, and short status mode.
+Production-grade code formatter, static linter, and surgical range-formatting engine for Free Fire Craftland Code (`.fcg`, `.fcc`).
 
 ---
 
-## Quick Start
+## Quick Start (VS Code)
 
-### 1. Installation
+### 1. Install Extension
+Download `fc-format-v5-vscode-1.1.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases/tag/v1.1.2) and install via:
+**Extensions (`Ctrl+Shift+X`) → `...` menu → Install from VSIX...**
 
-Install `gitcsv` in editable mode:
+### 2. Enable Format on Save
+Add to your VS Code `settings.json`:
 
-```bash
-pip install -e tools/gitcsv
+```json
+{
+  "[ffugclanguage]": {
+    "editor.defaultFormatter": "craftland-community.fc-format-v5-vscode",
+    "editor.formatOnSave": true
+  }
+}
 ```
 
-All dependencies (`typer`, `rich`, `google-api-python-client`, `google-auth`, `python-dotenv`) are included out-of-the-box.
+### Shortcuts
 
-### 2. Initialize a Project
-
-Run the interactive wizard:
-
-```bash
-gitcsv init
-```
-
-Or pass your Google Spreadsheet URL directly:
-
-```bash
-gitcsv init "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit" --csv-dir Assets/CSV
-```
-
-This automatically:
-1. Extracts your Spreadsheet ID.
-2. Discovers matching `.csv` files and Sheet tabs.
-3. Creates `.gitcsv/config.json`.
-4. Adds `.gitcsv/`, `.env.local`, and credential files to `.gitignore`.
+| Action | Shortcut | Description |
+|---|:---:|---|
+| **Format Document** | `Shift+Alt+F` | Formats active buffer (whole file) |
+| **Format Selection** | `Ctrl+K, Ctrl+F` | Surgically formats selected lines via Myers diff |
+| **Organize Imports** | `Shift+Alt+O` | Groups and sorts imports canonically |
 
 ---
 
-## Command Reference
+## Feature Showcase
 
-### Start a working area
-* `gitcsv init [URL]` - Initialize gitcsv configuration and discover table mappings.
+### 1. Organize & Sort Imports (`Shift+Alt+O`)
+Automatically classifies and sorts imports into canonical layers: Standard Libraries &rarr; Parent Modules (`../`) &rarr; Local Submodules (`./`).
 
-### Inspect status and differences
-* `gitcsv status` - Show full status table of local CSVs vs Google Sheets.
-* `gitcsv status -s` - Concise 1-line status output (like `git status -s`):
-  * ` = ` In sync
-  * ` M ` Modified cells
-  * `?? ` CSV only (new local table)
-  * ` D ` Sheet only (missing local CSV)
-  * `UU ` Diverged / Conflict
-* `gitcsv diff [TABLE]` - Show colored cell-by-cell and schema differences.
-* `gitcsv log [TABLE]` - View history of sync operations and journal records.
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr>
+<td>
 
-### Transfer and synchronize data
-* `gitcsv push [TABLE | -a]` - Publish local CSV changes to Google Sheets.
-  * Options: `-f` (force), `-n` (dry-run), `-a` (all tables), `--accept-schema`.
-* `gitcsv pull [TABLE | -a]` - Integrate remote Google Sheet changes into local CSV files.
-  * Options: `-f` (force), `-n` (dry-run), `-a` (all tables), `--accept-schema`.
-* `gitcsv sync [TABLE | -a]` - Perform an intelligent 3-way merge between local CSV, Sheets, and BASE.
-  * Conflict resolution: `--ours` (prefer CSV), `--theirs` (prefer Sheet).
+```fcg
+import "./UI/HUDController.fcg" as HUDController
+import "../Data/ItemCatalog.fcg" as ItemCatalog
+import "StdLibrary.fcc" as StdLibrary
+import "EditorGenLib.fcc" as EditorGenLib
+import "./Core/Combat.fcg" as Combat
+import "../Systems/Inventory.fcg" as Inventory
+```
 
-### Undo and recovery
-* `gitcsv restore TABLE` - Discard uncommitted local CSV edits and restore from the last synced BASE state.
-* `gitcsv undo TABLE` - Safely revert the latest committed push, pull, or sync operation.
+</td>
+<td>
 
-### System and diagnosis
-* `gitcsv auth status` - Check Google authentication status.
-* `gitcsv auth login` - Sign in via Google OAuth 2.0 browser authorization flow.
-* `gitcsv doctor` - Diagnose configuration, CSV format issues, formulas on Sheets, and pending WAL operations.
+```fcg
+import "StdLibrary.fcc" as StdLibrary
+import "EditorGenLib.fcc" as EditorGenLib
+
+import "../Data/ItemCatalog.fcg" as ItemCatalog
+import "../Systems/Inventory.fcg" as Inventory
+import "./Core/Combat.fcg" as Combat
+import "./UI/HUDController.fcg" as HUDController
+```
+
+</td>
+</tr>
+</table>
+
+### 2. Declaration Alignment (Enum, Tuple, Graph Fields)
+Aligns `=` in `enum`, and columns (`Name`, `Type`, `=`) in `tuple`, `component`, and `graph` declarations. Blank lines cleanly split alignment groups.
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr>
+<td>
+
+```fcc
+enum EItemType {
+  Normal = 0,
+  RareRarity = 1,
+  LegendaryEquipment = 2,
+}
+
+tuple PlantEntry {
+  PlantId int = 0,
+  DisplayName string = "Default",
+  Level int = 1,
+}
+```
+
+</td>
+<td>
+
+```fcc
+enum EItemType {
+  Normal             = 0,
+  RareRarity         = 1,
+  LegendaryEquipment = 2,
+}
+
+tuple PlantEntry {
+  PlantId     int    = 0,
+  DisplayName string = "Default",
+  Level       int    = 1,
+}
+```
+
+</td>
+</tr>
+</table>
+
+### 3. Smart Collections & Map Colon Alignment
+Aligns `:` into neat table-like vertical columns. Respects manual line breaks: multiline collections never collapse into a single line.
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr>
+<td>
+
+```fcg
+ItemPrices Map<string, int> = {
+  "wood": 10,
+  "iron_ingot": 75,
+  "golden_coin": 500,
+  "diamond_gem": 2500,
+}
+```
+
+</td>
+<td>
+
+```fcg
+ItemPrices Map<string, int> = {
+  "wood"       : 10,
+  "iron_ingot" : 75,
+  "golden_coin": 500,
+  "diamond_gem": 2500,
+}
+```
+
+</td>
+</tr>
+</table>
+
+### 4. Multiline Calls & Argument Formatting
+Transforms messy, irregular multiline arguments and operators into clean, consistently indented parameters with grammar-safe delimiters.
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr>
+<td>
+
+```fcg
+var damage = CombatSystem.CalculateDamage(attacker,target,
+    baseDamage+bonusDamage,  critRate * 2, true )
+```
+
+</td>
+<td>
+
+```fcg
+var damage = CombatSystem.CalculateDamage(
+  attacker,
+  target,
+  baseDamage + bonusDamage,
+  critRate * 2,
+  true)
+```
+
+</td>
+</tr>
+</table>
 
 ---
 
-## Global Options
-* `-C <path>` / `--work-dir <path>`: Run as if gitcsv was started in `<path>` (e.g. `gitcsv -C ../OtherProject status`).
-* `-v` / `--version`: Display gitcsv version.
-* `gitcsv help <command>`: View detailed help for any subcommand (e.g. `gitcsv help push`).
+## Project Configuration (`.fcfmt.json`)
+
+Place `.fcfmt.json` at your project root to enforce consistent team styles on Git:
+
+```json
+{
+  "printWidth": 120,
+  "indent": { "style": "space", "size": 2 },
+  "alignment": {
+    "enums": true,
+    "fields": true,
+    "collections": true
+  },
+  "imports": { "sort": true },
+  "wrap": {
+    "calls": "preserve",
+    "parameters": "preserve",
+    "collections": "auto"
+  },
+  "endOfLine": "preserve"
+}
+```
+
+### Key Options Reference
+
+| Option | Default | Options | Description |
+|---|:---:|:---:|---|
+| `printWidth` | `120` | `number` | Target maximum line length |
+| `indent.size` | `2` | `number` | Number of spaces per indent level |
+| `alignment.enums` | `true` | `boolean` | Column-align `=` in `.fcc` enums |
+| `alignment.fields` | `true` | `boolean` | Column-align names, types, and `=` in tuples and graph fields |
+| `alignment.collections` | `true` | `boolean` | Column-align `:` in maps and `=` in struct literals |
+| `imports.sort` | `true` | `boolean` | Group and sort imports canonically |
+| `wrap.calls` | `"preserve"` | `"preserve"`, `"auto"`, `"always"` | Preserve single-line calls or auto-reflow |
+| `wrap.parameters` | `"preserve"` | `"preserve"`, `"auto"`, `"always"` | Preserve function and event parameter line breaks |
+| `wrap.collections` | `"auto"` | `"auto"`, `"preserve"`, `"always"` | Keep multiline collections multiline; auto-wrap long flat lists |
+| `endOfLine` | `"preserve"` | `"preserve"`, `"lf"`, `"crlf"` | Respect file line endings or enforce specific ending |
+
+Full list of 20+ options: see [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md).
+
+---
+
+## CLI Quick Reference
+
+The CLI is standalone with zero npm dependencies:
+
+```sh
+# Format files in-place
+node bin/fcfmt.mjs --write "Assets/Scripts"
+
+# Check formatting without writing (exit code 1 if unformatted)
+node bin/fcfmt.mjs --check "Assets/Scripts"
+
+# Print unified diff of proposed changes
+node bin/fcfmt.mjs --check --diff "Assets/Scripts"
+
+# High-speed formatting with disk cache
+node bin/fcfmt.mjs --write --cache "Assets/Scripts"
+```
+
+---
+
+## Development
+
+```sh
+# Run all 252 tests
+npm test
+
+# Build VS Code extension runtime
+npm run build:extension
+
+# Package VSIX
+pwsh -NoProfile -File scripts/package-vsix.ps1 -Force
+```
 
 ---
 
 ## License
 
-Internal Tool - Craftland Studio / PVZ UGC Project.
+MIT

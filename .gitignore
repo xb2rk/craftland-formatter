@@ -1,14 +1,2 @@
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-build/
-dist/
-.pytest_cache/
-.coverage
-.gitcsv/
-.env
-.env.local
-token.json
-credentials.json
-service_account.json
+extension/dist/
+extension/*.vsix
