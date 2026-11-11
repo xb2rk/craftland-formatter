@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0
+
+- **Linter & Static Analysis Accuracy**:
+  - `no-unused-imports`: Resolves Free Fire Craftland engine standard libraries (`CorePath` via `fcconfig.json` or `Temp/UGCLanguage/fcconfig.json`), `Temp/UGCLanguage/editorGen/EditorGenLib.fcc`, and project contract `.fcc` files. Accurately tracks unqualified type/component/enum/function usage (such as `UIWidget` from `Hud.fcc` or `EResUI` from `EditorGenLib.fcc`), eliminating false-positive unused import warnings on standard libraries and contract headers.
+  - `no-duplicate-imports`: Properly distinguishes full-module imports (`import "EditorGenLib.fcc" as EditorGenLib`) from member imports (`import Res from "EditorGenLib.fcc"`).
+  - `no-self-assignment`: Excludes `DeclarationBlock` and `Collection` nodes from false-positive self-assignment checks.
+- **Symbol Indexer & Path Resolution (`src/symbols/indexer.mjs`)**:
+  - `resolveImportPath`: Added support for resolving engine library imports from `CorePath` (`fcconfig.json`), editor-generated files (`editorGen`), and Craftland Studio release directories alongside workspace relative paths.
+
 ## 1.4.0
 
 - **High-Signal Graphify Knowledge Graph Bridge**:

@@ -30,18 +30,27 @@ function getImportDetails(tokens, importNode) {
 
   let pathToken;
   let aliasToken;
+  let fromMemberToken;
 
   for (let i = 0; i < importTokens.length; i++) {
     const t = importTokens[i];
-    if (t.kind === "STRING_LIT" || t.text.startsWith('"')) {
+    if (
+      t.kind === "INTERPRETED_STRING_LIT" ||
+      t.kind === "RAW_STRING_LIT" ||
+      t.kind === "STRING_LIT" ||
+      t.text.startsWith('"')
+    ) {
       pathToken = t;
     }
     if (t.text === "as" && i + 1 < importTokens.length) {
       aliasToken = importTokens[i + 1];
     }
+    if (t.text === "from" && i >= 1 && importTokens[0]?.text === "import") {
+      fromMemberToken = importTokens[1];
+    }
   }
 
-  return { pathToken, aliasToken };
+  return { pathToken, aliasToken, fromMemberToken };
 }
 
 /** @type {import("../../types/lint.js").LintRule} */
@@ -58,17 +67,21 @@ export const noDuplicateImports = {
 
     return {
       Import(node) {
-        const { pathToken, aliasToken } = getImportDetails(context.tokens, node);
+        const { pathToken, aliasToken, fromMemberToken } = getImportDetails(context.tokens, node);
 
         if (pathToken) {
-          const norm = normalizePath(pathToken.text);
-          if (seenPaths.has(norm)) {
+          const normPath = normalizePath(pathToken.text);
+          // Distinguish `import "EditorGenLib.fcc" as EditorGenLib` from `import Res from "EditorGenLib.fcc"`
+          const importKey = fromMemberToken
+            ? `${normPath}#from:${fromMemberToken.text}`
+            : normPath;
+          if (seenPaths.has(importKey)) {
             context.report({
               token: pathToken,
               message: `Duplicate import for module ${pathToken.text}.`,
             });
           } else {
-            seenPaths.set(norm, pathToken);
+            seenPaths.set(importKey, pathToken);
           }
         }
 
