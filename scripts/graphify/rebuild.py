@@ -43,6 +43,11 @@ def main() -> None:
                         help="Repository root (default: git toplevel or cwd).")
     parser.add_argument("--out", default=None,
                         help="Output dir (default: <repo>/graphify-out).")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite a larger existing graph only after a full rebuild verified the shrink.",
+    )
     args = parser.parse_args()
     repo = Path(args.repo)
     out = Path(args.out) if args.out else repo / "graphify-out"
@@ -92,7 +97,29 @@ def main() -> None:
     (out / ".graphify_analysis.json").write_text(json.dumps(analysis, indent=2), encoding="utf-8")
 
     # Export interactive HTML and JSON
-    export.to_json(graph, communities, str(out / "graph.json"), community_labels=auto_labels)
+    try:
+        built_at_commit = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        built_at_commit = None
+    written = export.to_json(
+        graph,
+        communities,
+        str(out / "graph.json"),
+        force=args.force,
+        built_at_commit=built_at_commit,
+        community_labels=auto_labels,
+    )
+    if not written:
+        sys.exit(
+            "Error: graph.json was not updated. Inspect a clean full rebuild in a "
+            "separate output directory, then rerun with --force only when the node "
+            "reduction is legitimate."
+        )
     export.to_html(graph, communities, str(out / "graph.html"), community_labels=auto_labels)
     print(f"Exported interactive HTML: {out / 'graph.html'}")
 

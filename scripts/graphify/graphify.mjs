@@ -7,7 +7,7 @@
  * 2. Regularized Community Detection & Export (Python graphify) -> graph.html, GRAPH_REPORT.md, obsidian/
  *
  * Usage:
- *   npm run graphify -- [--repo <dir>] [--out <dir>]
+ *   npm run graphify -- [--repo <dir>] [--out <dir>] [--force]
  */
 
 import { spawnSync, execFileSync } from "node:child_process";
@@ -36,12 +36,13 @@ function parseArgs(args) {
     out: path.join(repo, "graphify-out"),
     scope: path.join(repo, "Assets", "Scripts"),
     docs: path.join(repo, "docs"),
+    force: false,
   };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "-h" || arg === "--help") {
-      console.log("Usage: npm run graphify -- [--repo <dir>] [--out <dir>] [--scope <dir>]");
+      console.log("Usage: npm run graphify -- [--repo <dir>] [--out <dir>] [--scope <dir>] [--force]");
       process.exit(0);
     }
     if (arg === "--repo" && args[i + 1]) {
@@ -52,6 +53,8 @@ function parseArgs(args) {
       options.scope = path.resolve(args[++i]);
     } else if (arg === "--docs" && args[i + 1]) {
       options.docs = path.resolve(args[++i]);
+    } else if (arg === "--force") {
+      options.force = true;
     }
   }
 
@@ -87,11 +90,14 @@ async function main() {
   const pythonBin = process.env.GRAPHIFY_PYTHON ?? "python";
   const rebuildScript = path.join(SCRIPT_DIR, "rebuild.py");
 
-  const pyResult = spawnSync(pythonBin, [
+  const pythonArgs = [
     rebuildScript,
     "--repo", options.repo,
     "--out", options.out,
-  ], {
+  ];
+  if (options.force) pythonArgs.push("--force");
+
+  const pyResult = spawnSync(pythonBin, pythonArgs, {
     stdio: "inherit",
     env: { ...process.env, PYTHONIOENCODING: "utf-8" },
   });
