@@ -145,7 +145,13 @@ function collectExcludedRanges(node, excludedKinds, ranges = []) {
   return ranges;
 }
 
-const EXCLUDED_KINDS = new Set(["Signature", "FunctionTypeSignature", "EnumDeclaration"]);
+const EXCLUDED_KINDS = new Set([
+  "Signature",
+  "FunctionTypeSignature",
+  "EnumDeclaration",
+  "DeclarationBlock",
+  "Collection",
+]);
 
 /** @type {import("../../types/lint.js").LintRule} */
 export const noSelfAssignment = {

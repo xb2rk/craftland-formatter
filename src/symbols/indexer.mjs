@@ -351,9 +351,61 @@ export function resolveImportPath(currentFilePath, rawImportPath) {
       fileNameToPathMap.set(baseNameLower, found);
       return found;
     }
+
+    // 4. Check project root fcconfig.json / Temp/UGCLanguage/fcconfig.json & editorGen
+    const projectRoot = path.dirname(assetsDir);
+    const baseFileName = path.basename(rawImportPath);
+
+    // Check Temp/UGCLanguage/editorGen/<file> (e.g. EditorGenLib.fcc)
+    const editorGenCandidate = path.join(projectRoot, "Temp", "UGCLanguage", "editorGen", baseFileName);
+    if (fs.existsSync(editorGenCandidate)) {
+      fileNameToPathMap.set(baseNameLower, editorGenCandidate);
+      return editorGenCandidate;
+    }
+
+    // Read CorePath from Temp/UGCLanguage/fcconfig.json or root fcconfig.json
+    const configPaths = [
+      path.join(projectRoot, "Temp", "UGCLanguage", "fcconfig.json"),
+      path.join(projectRoot, "fcconfig.json"),
+    ];
+    for (const cfgPath of configPaths) {
+      if (fs.existsSync(cfgPath)) {
+        try {
+          const cfgText = fs.readFileSync(cfgPath, "utf8").replace(/^\uFEFF/, "");
+          const cfg = JSON.parse(cfgText);
+          if (cfg.CorePath) {
+            const coreCandidate = path.resolve(cfg.CorePath, baseFileName);
+            if (fs.existsSync(coreCandidate)) {
+              fileNameToPathMap.set(baseNameLower, coreCandidate);
+              return coreCandidate;
+            }
+          }
+        } catch {
+          // Ignore malformed fcconfig.json
+        }
+      }
+    }
   }
 
-  // 4. Check Craftland Studio library release folder (system stdlib)
+  // 5. Fallback: Check Craftland Studio library release folder (system stdlib / VS Code extension)
+  const localAppData = process.env.LOCALAPPDATA || "";
+  if (localAppData) {
+    const studioReleaseDir = path.join(
+      localAppData,
+      "Programs",
+      "Craftland Studio",
+      "resources",
+      "LocalData",
+      "Utilities",
+      "UGCLanguage",
+      "release"
+    );
+    const candidate = path.resolve(studioReleaseDir, path.basename(rawImportPath));
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
   const home = process.env.USERPROFILE || process.env.HOME || "";
   if (home) {
     const candidateFolders = [
