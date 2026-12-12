@@ -115,17 +115,16 @@ export const typeMismatch = {
           }
           // <name>([...]|.<field>)* = <literal>: resolve the full LHS
           // chain to its final type (nested lists/maps, member after
-          // index, ...). A chain TERMINATING in a Map index stays
-          // silent: that verdict flipped across editorGen states
-          // (dropped probe, 2026-12-12); terminating in a List element
-          // or a member field is compiler-rejected in every probed
-          // shape, including through a Map intermediate.
+          // index, ...). Map-terminal assignment is compiler-rejected
+          // in every run since the 2026-12 editorGen regeneration
+          // (stability probe: 3/3 runs, probes 7-11); earlier accepts
+          // came from the stale editorGen state.
           if (tok.kind === "IDENTIFIER") {
             const isChainStart = tokens[globalIdx + 1]?.text === "[" ||
               (tokens[globalIdx + 1]?.text === "." && tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text !== "(");
             if (isChainStart) {
               const resolved = resolveTargetChain(tokens, globalIdx + 1, declared.get(tok.text) ?? null, scope.memberTypes);
-              if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+              if (resolved && tokens[resolved.nextIdx]?.text === "=") {
                 reportLiteral(resolved.lastFieldToken ?? tok, resolved.type, resolved.nextIdx + 1);
               }
               continue;
@@ -149,7 +148,7 @@ export const typeMismatch = {
                 const resolved = signatureObj?.returnType
                   ? resolveTargetChain(tokens, closeIdx + 1, signatureObj.returnType, scope.memberTypes)
                   : null;
-                if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+                if (resolved && tokens[resolved.nextIdx]?.text === "=") {
                   reportLiteral(resolved.lastFieldToken ?? nameToken, resolved.type, resolved.nextIdx + 1);
                 }
               }

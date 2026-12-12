@@ -12,9 +12,8 @@
  * rule stays warn-only until whole-tree precision is proven.
  *
  * Deliberately silent on: return statements (compiler accepts any
- * returned type — probe-verified), comparisons, Map-terminal index
- * assignment (verdict unstable across editorGen states — dropped
- * probe), and any expression whose type cannot be inferred
+ * returned type — probe-verified), comparisons, and any expression
+ * whose type cannot be inferred
  * confidently. The only assignment leniency the compiler shows is
  * numeric→string coercion, encoded in typesCompatible below;
  * mismatched reads (plain var, member, index, call result) ARE
@@ -160,15 +159,14 @@ export const inferredTypeMismatch = {
             continue;
           }
           // <name>([...]|.<field>)* = <typed expr>: resolve the full
-          // LHS chain to its final type. Map-terminal chains stay
-          // silent (verdict unstable across editorGen states); all
-          // other shapes mirror the Tier A literal chain.
+          // LHS chain to its final type, mirroring the Tier A literal
+          // chain (Map-terminal included — stability probe 11).
           if (tok.kind === "IDENTIFIER") {
             const isChainStart = tokens[globalIdx + 1]?.text === "[" ||
               (tokens[globalIdx + 1]?.text === "." && tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text !== "(");
             if (isChainStart) {
               const resolved = resolveTargetChain(tokens, globalIdx + 1, declared.get(tok.text) ?? null, scope.memberTypes);
-              if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+              if (resolved && tokens[resolved.nextIdx]?.text === "=") {
                 checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? tok);
               }
               continue;
@@ -191,7 +189,7 @@ export const inferredTypeMismatch = {
                 const resolved = signatureObj?.returnType
                   ? resolveTargetChain(tokens, closeIdx + 1, signatureObj.returnType, scope.memberTypes)
                   : null;
-                if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+                if (resolved && tokens[resolved.nextIdx]?.text === "=") {
                   checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? nameToken);
                 }
               }

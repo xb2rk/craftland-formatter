@@ -119,6 +119,33 @@ export const callArity = {
         for (let i = 0; i < tokens.length; i++) {
           const tok = tokens[i];
           if (tok.kind !== "IDENTIFIER") continue;
+          // Generic-call syntax `Name<Type>(...)`: the compiler rejects
+          // it (Error_CallFuncByInvalidFuncExp — stable across repeated
+          // probes 2026-12-12). Only a '<' glued to the callee name opens
+          // a type-argument group, so spaced comparisons never match;
+          // `entity<T>.Method(...)` is unaffected ('.' follows '>').
+          if (tokens[i + 1]?.text === "<" && tok.end === tokens[i + 1].start) {
+            let angle = 0;
+            let closeAngle = -1;
+            for (let j = i + 1; j < tokens.length; j++) {
+              const t = tokens[j].text;
+              if (t === "<") angle++;
+              else if (t === ">") {
+                angle--;
+                if (angle === 0) { closeAngle = j; break; }
+              } else if (t === ">>") {
+                angle -= 2;
+                if (angle <= 0) { closeAngle = j; break; }
+              }
+            }
+            if (closeAngle > 0 && tokens[closeAngle + 1]?.text === "(") {
+              context.report({
+                token: tok,
+                message: `Generic call syntax '${tok.text}<...>(...)' is rejected by the compiler (Error_CallFuncByInvalidFuncExp).`,
+              });
+              continue;
+            }
+          }
           // Qualified call: Alias.Func(...)
           if (tokens[i + 1]?.text === "." && tokens[i + 2]?.kind === "IDENTIFIER" && tokens[i + 3]?.text === "(") {
             const signature = scope.signatures.get(`${tok.text}.${tokens[i + 2].text}`);

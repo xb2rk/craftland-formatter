@@ -9,6 +9,21 @@ import { lintSource } from "../src/lint/engine.mjs";
 const H = (body) => `import "Math.fcc" as Math\n\ngraph Probe {\n${body}\n}\n`;
 const byRule = (lintResult, id) => lintResult.diagnostics.filter((d) => d.ruleId === id);
 
+test("checker: generic-call syntax and Map-terminal assignment rejected (stability probe 11)", () => {
+  const generic = H(`  func Id(v int) int {\n    return v\n  }\n  func Run() {\n    var y = Id<int>(1)\n    Math.Abs(y)\n  }`);
+  const genericHits = byRule(lintSource(generic, {}, "Fixture.fcg").lintResult, "call-arity");
+  assert.equal(genericHits.length, 1);
+  assert.match(genericHits[0].message, /Generic call syntax/);
+
+  const spacedComparison = H(`  func Run(a int, b int) {\n    if (a < b) {\n      Math.Abs(a)\n    }\n  }`);
+  assert.equal(byRule(lintSource(spacedComparison, {}, "Fixture.fcg").lintResult, "call-arity").length, 0);
+
+  const mapTerminal = H(`  func Run() {\n    var m Map<string, int>\n    m["k"] = "hello"\n    Math.Abs(1)\n  }`);
+  const mapHits = byRule(lintSource(mapTerminal, {}, "Fixture.fcg").lintResult, "type-mismatch");
+  assert.equal(mapHits.length, 1);
+  assert.match(mapHits[0].message, /expected int, actual string/);
+});
+
 test("checker: duplicate-definition flags repeated graph members (compiler IdentifierRedefinition)", () => {
   const source = H(`  func Run() {\n    Math.Abs(1)\n  }\n  func Run() {\n    Math.Abs(2)\n  }`);
   const { lintResult } = lintSource(source, {}, "Fixture.fcg");

@@ -54,12 +54,12 @@ const H = (body) => `import "Math.fcc" as Math\nimport "Contracts/ProbeTypes.fcc
 // in one editorGen state and rejected it in another, so it cannot serve
 // as stable differential evidence. The checker stays silent on Map
 // index assignment (List-only), which is safe under either verdict.
-// NOTE (2026-12-12 probes 7-9): two cases were evaluated and dropped
-// as unstable evidence — `Id<int>(1)` generic-call syntax and
-// `(1 + "s") * 2` parenthesized binary flipped accept/reject across
-// editorGen states (probe6 vs probe7). The checker stays silent on
-// both shapes. Nested/generic coverage below uses only verdicts that
-// were stable across repeated runs.
+// NOTE (2026-12-12 probes 6-11): `Id<int>(1)` generic-call syntax,
+// Map-terminal assignment and `(1 + "s") * 2` parenthesized binary
+// were ACCEPTED by the compiler under the pre-regeneration
+// editorGen (probe6) but REJECTED consistently afterward (probes
+// 7-10 plus a dedicated 3x stability probe). The current editorGen
+// state is the evidence base; cases above pin the rejected shapes.
 const CASES = [
   {
     name: "assign-in-condition",
@@ -340,6 +340,26 @@ const CASES = [
   {
     name: "reverse-call-result-decl",
     source: H(`  func MakeStr() string {\n    return "x"\n  }\n  func Run() {\n    var n int = MakeStr()\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "generic-call-syntax",
+    source: H(`  func Id(v int) int {\n    return v\n  }\n  func Run() {\n    var y = Id<int>(1)\n    Math.Abs(y)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "call-arity",
+    expectSeverity: "error",
+  },
+  {
+    name: "map-terminal-assign-lit",
+    source: H(`  func Run() {\n    var m Map<string, int>\n    m["k"] = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "nested-binary-paren-decl",
+    source: H(`  func Run() int {\n    var x int = (1 + "s") * 2\n    return x\n  }`),
     expectCompilerAccept: false,
     expectRule: "inferred-type-mismatch",
   },

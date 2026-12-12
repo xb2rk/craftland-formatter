@@ -112,12 +112,15 @@ các dạng đã qua differential probe với compiler thật. Các dạng
 sau **nằm ngoài coverage đã tuyên bố** — checker im lặng, và đó
 là hành vi đúng cho tới khi có probe ổn định chứng minh ngược lại:
 
-- **Generic-call syntax** (`Id<int>(1)`): verdict của compiler
-  lật giữa accept/reject theo trạng thái `editorGen` (probe6 vs
-  probe7) — không đủ ổn định làm bằng chứng Tier A/B.
-- **Gán kết thúc bằng Map index** (`m["k"] = ...`): cùng lý do;
-  checker vẫn resolve qua Map khi đích cuối là member/List
-  element (đã probe ổn định).
+- **Generic-call syntax** (`Id<int>(1)`) và **gán kết thúc bằng
+  Map index** (`m["k"] = ...`): từng lật accept/reject theo trạng
+  thái `editorGen` cũ (probe6); từ khi `editorGen` được sinh lại
+  (2026-12), cả hai đều bị compiler từ chối ổn định trong mọi lần
+  chạy (probes 7–11, gồm stability probe 3/3) và đã được đưa vào
+  coverage (`call-arity`, `type-mismatch`). Nếu một lần sinh lại
+  `editorGen` tương lai làm verdict lật ngược, probe harness sẽ
+  fail đỏ ở 3 case này — đó là tín hiệu để rà soát lại, không phải
+  lỗi của checker.
 - **Kiểu trả về của `return`**: compiler chấp nhận mọi kiểu trả
   về — checker không phán xét.
 - **Ép kiểu số→chuỗi** là leniency duy nhất của compiler trong
