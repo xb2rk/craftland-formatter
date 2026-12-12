@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lintSource } from "../src/lint/engine.mjs";
+import { lintSource, lintDocument } from "../src/lint/engine.mjs";
+import { parseTolerantSource } from "../src/syntax/parser.mjs";
 
 test("lint: no-assignment-in-condition catches accidental '=' and ':=' in if/while", () => {
   const badSource = `import "Math.fcc" as Math
@@ -17,22 +18,41 @@ graph TestGraph {
   }
 }
 `;
+  // Strict parse rejects assignment in conditions outright (grammar
+  // parity with the compiler, probe-verified): lintSource surfaces the
+  // parser diagnostic as an error and rules do not run on a null tree.
   const { lintResult } = lintSource(badSource);
-  // Tier B heuristic: warn by default, and never autofix '=' -> '=='
-  // (an intentional assignment in a condition would change semantics).
-  assert.equal(lintResult.warningCount, 2);
-  assert.equal(lintResult.diagnostics.length, 2);
+  assert.ok(lintResult.errorCount >= 1);
+  assert.equal(lintResult.diagnostics[0].source, "parse");
+  assert.equal(lintResult.diagnostics[0].ruleId, "assignment-in-condition");
 
-  assert.equal(lintResult.diagnostics[0].ruleId, "no-assignment-in-condition");
-  assert.equal(lintResult.diagnostics[0].severity, "warn");
-  assert.equal(lintResult.diagnostics[0].fix, undefined);
-  assert.match(lintResult.diagnostics[0].message, /Did you mean '=='/);
-  assert.equal(lintResult.diagnostics[0].line, 6);
+  // The lint rule remains as a second net for tolerant parses (editor
+  // indexing path): Tier B warn, and never autofix '=' -> '==' (an
+  // intentional assignment would change semantics). The tolerant tree
+  // stops at the first assignment (parser fail-fast), so the if-case
+  // flags here; the walrus case is covered separately below.
+  const tolerant = lintDocument(parseTolerantSource(badSource, "fcg"), badSource, {}, "Fixture.fcg");
+  assert.equal(tolerant.warningCount, 1);
+  assert.equal(tolerant.diagnostics[0].ruleId, "no-assignment-in-condition");
+  assert.equal(tolerant.diagnostics[0].severity, "warn");
+  assert.equal(tolerant.diagnostics[0].fix, undefined);
+  assert.match(tolerant.diagnostics[0].message, /Did you mean '=='/);
+  assert.equal(tolerant.diagnostics[0].line, 6);
 
-  assert.equal(lintResult.diagnostics[1].ruleId, "no-assignment-in-condition");
-  assert.equal(lintResult.diagnostics[1].severity, "warn");
-  assert.match(lintResult.diagnostics[1].message, /Unexpected ':='/);
-  assert.equal(lintResult.diagnostics[1].line, 9);
+  const walrusOnly = `import "Math.fcc" as Math
+
+graph TestGraph {
+  func Check(hp int) {
+    Math.Abs(hp)
+    while (hp := 10) {
+      break
+    }
+  }
+}
+`;
+  const walrus = lintDocument(parseTolerantSource(walrusOnly, "fcg"), walrusOnly, {}, "Fixture.fcg");
+  assert.equal(walrus.warningCount, 1);
+  assert.match(walrus.diagnostics[0].message, /Unexpected ':='/);
 });
 
 test("lint: no-assignment-in-condition accepts valid comparisons, struct literals, and for loops", () => {
@@ -247,15 +267,29 @@ graph TestGraph {
   }
 }
 `;
+  // Compiler parity (probe-verified): only the ALIAS collision is an
+  // error (Error_PackageAliasDuplicate). Importing Math.fcc again under
+  // the different alias Math2 is legal FC and must not be flagged.
   const { lintResult } = lintSource(badSource);
-  assert.equal(lintResult.errorCount, 2);
-  assert.equal(lintResult.diagnostics.length, 2);
-
+  assert.equal(lintResult.errorCount, 1);
+  assert.equal(lintResult.diagnostics.length, 1);
   assert.equal(lintResult.diagnostics[0].ruleId, "no-duplicate-imports");
-  assert.match(lintResult.diagnostics[0].message, /Duplicate import for module "Math\.fcc"/);
+  assert.match(lintResult.diagnostics[0].message, /Import alias 'Math' is already used/);
+});
 
-  assert.equal(lintResult.diagnostics[1].ruleId, "no-duplicate-imports");
-  assert.match(lintResult.diagnostics[1].message, /Import alias 'Math' is already used/);
+test("lint: no-duplicate-imports allows same module under different aliases", () => {
+  const source = `import "Math.fcc" as Math
+import "Math.fcc" as Math2
+
+graph TestGraph {
+  func Check() {
+    Math.Abs(1)
+    Math2.Abs(2)
+  }
+}
+`;
+  const { lintResult } = lintSource(source);
+  assert.equal(lintResult.diagnostics.length, 0);
 });
 
 test("lint: no-self-assignment flags redundant assignments where both sides are identical", () => {

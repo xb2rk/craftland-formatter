@@ -418,6 +418,32 @@ class StructuralParser {
   }
 
   /**
+   * Reject assignment operators at the top level of an if/while
+   * condition, matching the official grammar (probe-verified against
+   * the real compiler: both `if (x = 0)` and `while (x := 10)` fail
+   * with "no viable alternative"). '=' inside collection/struct
+   * literals (brace depth > 0) remains legal.
+   * @param {SyntaxNode} condition
+   */
+  validateNoAssignmentInCondition(condition) {
+    let braceDepth = 0;
+    for (const token of this.syntax) {
+      if (token.start < condition.start) continue;
+      if (token.end > condition.end) break;
+      if (token.text === "{") braceDepth++;
+      else if (token.text === "}") braceDepth = Math.max(0, braceDepth - 1);
+      else if (braceDepth === 0 && (token.text === "=" || token.text === ":=")) {
+        this.fail(
+          "assignment-in-condition",
+          `Assignment operator '${token.text}' is not allowed in a condition; use a comparison.`,
+          token,
+        );
+        return;
+      }
+    }
+  }
+
+  /**
    * Parse a statement or control flow construct.
    * @param {boolean} [allowElse]
    * @returns {SyntaxNode}
@@ -453,6 +479,15 @@ class StructuralParser {
       const condition = head.text === "else"
         ? { kind: "Condition", start: head.end, end: head.end, children: [] }
         : this.readUntilBlockOrLineEnd("Condition");
+
+      // Grammar parity (compiler rejects both, probe-verified 2026-12-12):
+      // assignment operators are not valid inside if/while conditions.
+      // `for` headers legitimately use '=' (start, end, step) and are
+      // exempt. Struct/collection literals keep their own '=' at brace
+      // depth > 0 and stay legal.
+      if (head.text === "if" || head.text === "while") {
+        this.validateNoAssignmentInCondition(condition);
+      }
 
       if (!this.at("{")) {
         this.fail("expected-control-block", head.text + " needs a block.", head);

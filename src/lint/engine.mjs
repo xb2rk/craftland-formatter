@@ -55,8 +55,10 @@ export function createPositionLookup(source) {
  * @returns {import("../types/lint.js").LintResult}
  */
 export function lintDocument(parseResult, sourceText, options = {}, filePath) {
-  // If parsing failed with syntax errors, return empty diagnostics (safety first)
-  if (!parseResult || !parseResult.tree || (parseResult.diagnostics && parseResult.diagnostics.length > 0)) {
+  // No tree (strict parse failed) → rules must not run on a fragment.
+  // A tolerant tree WITH diagnostics still lints: the editor indexing
+  // path depends on it, and heuristic rules degrade gracefully.
+  if (!parseResult || !parseResult.tree) {
     return { diagnostics: [], warningCount: 0, errorCount: 0 };
   }
 

@@ -5,6 +5,33 @@
   "note": "Code rules are owned by fc-format (JS). Data/project checks (localization, csv, metadata, asset_size, registration, git, compile) are owned by project-check v2 (Go) with their own code namespace; see ../../project-check-v2/docs/checks-and-codes.md. officialOverlap: whether the official ffugclanguage LSP servers may already report the same issue (editor dedupe policy input).",
   "rules": [
     {
+      "id": "call-arity",
+      "description": "Disallow calls whose argument count does not match the resolved signature.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "duplicate-definition",
+      "description": "Disallow two top-level declarations with the same name in one file (compiler Error_IdentifierRedefinition parity).",
+      "defaultSeverity": "error",
+      "category": "correctness",
+      "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "missing-return",
+      "description": "Disallow functions with a declared return type that can finish without returning.",
+      "defaultSeverity": "error",
+      "category": "correctness",
+      "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
       "id": "no-assignment-in-condition",
       "description": "Disallow assignment operators (=, :=) in condition expressions.",
       "defaultSeverity": "warn",
@@ -15,7 +42,7 @@
     },
     {
       "id": "no-duplicate-imports",
-      "description": "Disallow duplicate imports of the same module or conflicting aliases.",
+      "description": "Disallow duplicate import aliases within one file (compiler Error_PackageAliasDuplicate parity).",
       "defaultSeverity": "error",
       "category": "correctness",
       "tier": "A",
@@ -73,6 +100,33 @@
       "defaultSeverity": "error",
       "category": "correctness",
       "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "type-mismatch",
+      "description": "Disallow literal assignments incompatible with the declared scalar type.",
+      "defaultSeverity": "error",
+      "category": "correctness",
+      "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "unknown-type",
+      "description": "Disallow variable declarations whose explicit type name cannot be resolved.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "unresolved-identifier",
+      "description": "Disallow qualified names whose root cannot be resolved to an import or declaration.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
       "officialOverlap": "possible",
       "fixable": false
     }

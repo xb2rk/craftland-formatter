@@ -78,7 +78,10 @@ Job mẫu: `.github/workflows/project-check.yml`, job `fc-lint`.
 ## Chính sách severity hiện tại
 
 - **Tier A (error mặc định):** `no-zero-step-for-loop` (vòng lặp bước 0
-  đóng băng engine — hậu quả xác định), `no-duplicate-imports`.
+  đóng băng engine — hậu quả xác định), `no-duplicate-imports` (chỉ
+  trùng alias — đúng `Error_PackageAliasDuplicate` của compiler),
+  `duplicate-definition`, `missing-return`, `type-mismatch` (literal
+  không tương thích kiểu scalar đã khai báo).
 - **Tier B (warn mặc định):** mọi luật heuristic còn lại. Lý do: cơ chế
   của chúng là quét token/CST nông; nâng lên error trước khi có chứng
   minh bằng oracle sẽ tạo dương tính giả và dạy người dùng tắt linter.
@@ -86,3 +89,33 @@ Job mẫu: `.github/workflows/project-check.yml`, job `fc-lint`.
   chỉ đúng khi đó là lỗi gõ phím; gán có chủ đích trong điều kiện là
   hợp lệ ở một số ngữ cảnh. Autofix duy nhất được phép hiện nay là
   xoá import không dùng (`no-unused-imports`, nhãn `safe`).
+
+## Checker ngữ nghĩa (probe-verified)
+
+Sáu luật checker trong `src/lint/rules/` (`duplicate-definition`,
+`unresolved-identifier`, `unknown-type`, `missing-return`,
+`type-mismatch`, `call-arity`) được xây trên `src/lint/scope.mjs`
+(indexer + extractor dùng chung). Độ tin cậy của chúng không suy ra
+từ cảm tính: `scripts/probe-lint-vs-compiler.mjs` chạy cùng một nguồn
+qua checker và compiler thật rồi đối chiếu verdict (12/12 PASS tại
+thời điểm viết). Chạy lại sau mỗi thay đổi luật:
+
+```pwsh
+node scripts/probe-lint-vs-compiler.mjs   # SKIP sạch khi không có Studio
+```
+
+Giới hạn đã biết của checker hiện tại (đừng tin quá phạm vi này):
+
+- Biểu thức là token span, chưa phải AST có thứ tự ưu tiên — type
+  check hiện chỉ phủ khai báo biến + gán literal cho kiểu scalar;
+  arity chỉ khi chữ ký resolve được tự tin.
+- Resolver là bản nhẹ theo import tường minh; tên nền tảng
+  (StdLibrary defines như `UUID`) được nạp qua tập nền tảng đã sinh
+  (`src/lint/foundational-types.mjs`, tái sinh bằng
+  `scripts/gen-foundational-types.mjs` sau mỗi lần Studio cập nhật).
+- Phân tích luồng của `missing-return` là bảo thủ và nông: nhánh
+  `if`/`elsif`/`else` rõ ràng thì nhận, vòng lặp không bao giờ được
+  tính là đảm bảo return.
+- Parser đã reject gán trong điều kiện `if`/`while` như grammar gốc;
+  luật `no-assignment-in-condition` chỉ còn là lưới thứ hai cho
+  tolerant parse của editor.

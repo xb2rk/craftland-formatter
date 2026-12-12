@@ -1,21 +1,17 @@
 /**
  * @fileoverview Lint rule: no-duplicate-imports
  *
- * Disallows duplicate import declarations for the same module path or reusing
- * the same import alias within the same file.
+ * Disallows reusing the same import alias (or from-member binding) within
+ * one file — the compiler rejects exactly this case
+ * (Error_PackageAliasDuplicate, probe-verified 2026-12-12).
+ *
+ * Importing the same module path under DIFFERENT aliases is legal FC
+ * (the compiler accepts it when both aliases are used), so this rule
+ * must not flag same-path imports. The previous version flagged the
+ * path itself and errored on legal code; that branch was removed.
  *
  * @see {@link import("../../types/lint.js").LintRule}
  */
-
-/**
- * Normalizes an import path literal for comparison.
- * @param {string} raw
- * @returns {string}
- */
-function normalizePath(raw) {
-  const unquoted = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
-  return unquoted.replaceAll("\\", "/").toLowerCase();
-}
 
 /**
  * Extracts the module path token and optional alias token from an Import node.
@@ -56,46 +52,29 @@ function getImportDetails(tokens, importNode) {
 /** @type {import("../../types/lint.js").LintRule} */
 export const noDuplicateImports = {
   id: "no-duplicate-imports",
-  description: "Disallow duplicate imports of the same module or conflicting aliases.",
+  description: "Disallow duplicate import aliases within one file (compiler Error_PackageAliasDuplicate parity).",
   defaultSeverity: "error",
   meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
 
   create(context) {
     /** @type {Map<string, import("../../types/ast.js").Token>} */
-    const seenPaths = new Map();
-    /** @type {Map<string, import("../../types/ast.js").Token>} */
-    const seenAliases = new Map();
+    const seenBindings = new Map();
 
     return {
       Import(node) {
-        const { pathToken, aliasToken, fromMemberToken } = getImportDetails(context.tokens, node);
-
-        if (pathToken) {
-          const normPath = normalizePath(pathToken.text);
-          // Distinguish `import "EditorGenLib.fcc" as EditorGenLib` from `import Res from "EditorGenLib.fcc"`
-          const importKey = fromMemberToken
-            ? `${normPath}#from:${fromMemberToken.text}`
-            : normPath;
-          if (seenPaths.has(importKey)) {
-            context.report({
-              token: pathToken,
-              message: `Duplicate import for module ${pathToken.text}.`,
-            });
-          } else {
-            seenPaths.set(importKey, pathToken);
-          }
-        }
-
-        if (aliasToken) {
-          const alias = aliasToken.text;
-          if (seenAliases.has(alias)) {
-            context.report({
-              token: aliasToken,
-              message: `Import alias '${alias}' is already used by another import in this file.`,
-            });
-          } else {
-            seenAliases.set(alias, aliasToken);
-          }
+        const { aliasToken, fromMemberToken } = getImportDetails(context.tokens, node);
+        // Binding name introduced by this import: explicit alias if
+        // present, otherwise the from-member (`import Res from "..."`).
+        const bindingToken = aliasToken ?? fromMemberToken;
+        if (!bindingToken) return;
+        const binding = bindingToken.text;
+        if (seenBindings.has(binding)) {
+          context.report({
+            token: bindingToken,
+            message: `Import alias '${binding}' is already used by another import in this file.`,
+          });
+        } else {
+          seenBindings.set(binding, bindingToken);
         }
       },
     };
