@@ -155,6 +155,23 @@ test("checker: typed expressions — member/index/call-arg mismatches", () => {
   assert.ok(argExprHits.some((d) => /Argument 1/.test(d.message)), "string expr passed to Number param must flag");
 });
 
+test("checker: type-mismatch member assignment through index and call results (Tier A literals)", () => {
+  const memberLit = `import "Math.fcc" as Math
+
+graph Probe {
+  Count int = 0
+  func Run() {
+    var g Probe
+    g.Count = "hello"
+    Math.Abs(1)
+  }
+}
+`;
+  const hits = byRule(lintSource(memberLit, {}, "Fixture.fcg").lintResult, "type-mismatch");
+  assert.equal(hits.length, 1);
+  assert.match(hits[0].message, /expected int, actual string/);
+});
+
 test("checker: call-arity flags wrong argument counts against resolved signatures", () => {
   const bad = H(`  func Run() {\n    Math.Abs(1, 2, 3)\n  }`);
   // Math.fcc resolution depends on the host Studio install (indexer

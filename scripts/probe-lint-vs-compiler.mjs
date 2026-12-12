@@ -2,18 +2,17 @@
 /**
  * Differential probe: lint/checker verdicts vs the REAL compiler.
  *
- * Each case compiles an isolated fixture project with the configured
- * compiler (via Temp/UGCLanguage/fcconfig.json, editorGen copied from
- * the host project) and lints the same source in-process. A case passes
- * only when BOTH expectations hold:
- *   - compilerAccepted matches expectCompilerAccept, and
- *   - the expected lint ruleId is present/absent as declared
- *     (expectRule present, expectNoRule absent, clean = no error diags).
+ * Each case writes an isolated fixture project (editorGen copied from
+ * the host project), lints the fixture IN PLACE (so import resolution
+ * sees the same files the compiler sees), then compiles it with the
+ * configured compiler. A case passes only when BOTH expectations
+ * hold: compiler acceptance matches, and the expected lint rule is
+ * present/absent as declared.
  *
- * This is the evidence gate for checker tiers: a rule may claim Tier A
- * (error) only when its cases here show the compiler rejecting the same
- * constructs. Run locally (needs Studio install + PVZ Temp editorGen);
- * exits 0 with SKIP when those are unavailable (plain CI runners).
+ * This is the evidence gate for checker tiers: a rule may claim
+ * Tier A (error) only when its cases here show the compiler rejecting
+ * the same constructs. Run locally (needs Studio install + PVZ Temp
+ * editorGen); exits 0 with SKIP when those are unavailable.
  *
  * Usage: node scripts/probe-lint-vs-compiler.mjs [--keep]
  */
@@ -40,7 +39,17 @@ if (!executable || !existsSync(executable)) {
   process.exit(0);
 }
 
-const H = (body) => `import "Math.fcc" as Math\n\ngraph Probe {\n${body}\n}\n`;
+const CONTRACTS = `tuple ProbeData {
+  Count int = 0
+  Name string = ""
+}
+`;
+const H = (body) => `import "Math.fcc" as Math\nimport "Contracts/ProbeTypes.fcc" as ProbeTypes\n\ngraph Probe {\n${body}\n}\n`;
+// NOTE: a Map index-assignment case (m["k"] = "hello" on Map<string,int>)
+// was evaluated during the audit and dropped: the compiler accepted it
+// in one editorGen state and rejected it in another, so it cannot serve
+// as stable differential evidence. The checker stays silent on Map
+// index assignment (List-only), which is safe under either verdict.
 const CASES = [
   {
     name: "assign-in-condition",
@@ -162,6 +171,20 @@ const CASES = [
     expectNoRule: "type-mismatch",
   },
   {
+    name: "index-elem-member-assign-mismatch",
+    source: H(`  func Run() {\n    var xs List<ProbeTypes.ProbeData>\n    xs[0].Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "call-result-member-assign-mismatch",
+    source: H(`  func Make() ProbeTypes.ProbeData {\n    var d ProbeTypes.ProbeData\n    return d\n  }\n  func Run() {\n    Make().Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
     name: "clean-baseline",
     source: H(`  func Run(x int) int {\n    var y = Math.Abs(x)\n    if (y > 0) {\n      return y\n    }\n    return 0\n  }`),
     expectCompilerAccept: true,
@@ -169,23 +192,47 @@ const CASES = [
   },
 ];
 
-function compileReal(source, keepDir) {
+function runCase(c, keep) {
   const parent = mkdtempSync(join(tmpdir(), "fc-lint-probe-"));
   try {
     const scratch = resolve(parent);
     const assets = join(scratch, "Assets");
-    mkdirSync(assets, { recursive: true });
+    mkdirSync(join(assets, "Contracts"), { recursive: true });
     const genParent = join(scratch, "Temp", "UGCLanguage");
     mkdirSync(genParent, { recursive: true });
     cpSync(editorGenPath, join(genParent, "editorGen"), { recursive: true });
-    writeFileSync(join(assets, "Fixture.fcg"), source, "utf8");
+    writeFileSync(join(assets, "Contracts", "ProbeTypes.fcc"), CONTRACTS, "utf8");
+    const fixturePath = join(assets, "Fixture.fcg");
+    writeFileSync(fixturePath, c.source, "utf8");
+
+    const { lintResult } = lintSource(c.source, {}, fixturePath);
     const r = spawnSync(executable, ["-i", "Assets"], {
       cwd: scratch, encoding: "utf8", timeout: 60_000, windowsHide: true,
     });
     if (r.error) throw r.error;
-    return { accepted: r.status === 0, head: ((r.stdout ?? "") + (r.stderr ?? "")).trim().split("\n").filter(Boolean).slice(0, 2).join(" | ").slice(0, 180) };
+    const compilerAccepted = r.status === 0;
+    const head = ((r.stdout ?? "") + (r.stderr ?? "")).trim().split("\n").filter(Boolean).slice(0, 2).join(" | ").slice(0, 180);
+
+    const problems = [];
+    if (compilerAccepted !== c.expectCompilerAccept) {
+      problems.push(`compiler accepted=${compilerAccepted}, expected ${c.expectCompilerAccept}`);
+    }
+    if (c.expectRule) {
+      const hit = lintResult.diagnostics.find((d) => d.ruleId === c.expectRule);
+      if (!hit) problems.push(`lint rule '${c.expectRule}' missing (got: ${lintResult.diagnostics.map((d) => d.ruleId).join(",") || "clean"})`);
+      else if (c.expectSeverity && hit.severity !== c.expectSeverity) {
+        problems.push(`rule '${c.expectRule}' severity ${hit.severity}, expected ${c.expectSeverity}`);
+      }
+    }
+    if (c.expectNoRule && lintResult.diagnostics.some((d) => d.ruleId === c.expectNoRule)) {
+      problems.push(`lint rule '${c.expectNoRule}' fired but must not`);
+    }
+    if (c.expectCleanErrors && lintResult.errorCount > 0) {
+      problems.push(`clean case produced ${lintResult.errorCount} error(s)`);
+    }
+    return { problems, head };
   } finally {
-    if (!keepDir && resolve(parent).startsWith(resolve(tmpdir()) + sep)) {
+    if (!keep && resolve(parent).startsWith(resolve(tmpdir()) + sep)) {
       rmSync(parent, { recursive: true, force: true });
     }
   }
@@ -194,28 +241,9 @@ function compileReal(source, keepDir) {
 const keep = process.argv.includes("--keep");
 let failures = 0;
 for (const c of CASES) {
-  const { lintResult } = lintSource(c.source, {}, "Fixture.fcg");
-  const real = compileReal(c.source, keep);
-  const problems = [];
-  if (real.accepted !== c.expectCompilerAccept) {
-    problems.push(`compiler accepted=${real.accepted}, expected ${c.expectCompilerAccept}`);
-  }
-  if (c.expectRule) {
-    const hit = lintResult.diagnostics.find((d) => d.ruleId === c.expectRule);
-    if (!hit) problems.push(`lint rule '${c.expectRule}' missing (got: ${lintResult.diagnostics.map((d) => d.ruleId).join(",") || "clean"})`);
-    else if (c.expectSeverity && hit.severity !== c.expectSeverity) {
-      problems.push(`rule '${c.expectRule}' severity ${hit.severity}, expected ${c.expectSeverity}`);
-    }
-  }
-  if (c.expectNoRule && lintResult.diagnostics.some((d) => d.ruleId === c.expectNoRule)) {
-    problems.push(`lint rule '${c.expectNoRule}' fired but must not`);
-  }
-  if (c.expectCleanErrors && lintResult.errorCount > 0) {
-    problems.push(`clean case produced ${lintResult.errorCount} error(s)`);
-  }
-  const status = problems.length === 0 ? "PASS" : "FAIL";
+  const { problems, head } = runCase(c, keep);
   if (problems.length) failures++;
-  console.log(`${status} ${c.name} | compiler=${real.accepted} | ${problems.join("; ") || real.head}`);
+  console.log(`${problems.length ? "FAIL" : "PASS"} ${c.name} | ${problems.join("; ") || head}`);
 }
 console.log(failures ? `\n${failures}/${CASES.length} probe cases FAILED` : `\nAll ${CASES.length} probe cases PASS`);
 process.exit(failures ? 1 : 0);

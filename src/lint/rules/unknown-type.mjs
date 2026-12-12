@@ -26,6 +26,21 @@ export const unknownType = {
 
   create(context) {
     const tokens = syntaxTokens(context);
+    /**
+     * For a type token at `idx`, resolve qualified spellings
+     * (`Alias.Type`, `Alias.Type<...>`) to the final segment so the
+     * known-type check judges the actual type name, not the alias.
+     * @returns {string} last segment text
+     */
+    const qualifiedLastSegment = (idx) => {
+      let last = tokens[idx]?.text ?? "";
+      let j = idx;
+      while (tokens[j + 1]?.text === "." && tokens[j + 2]?.kind === "IDENTIFIER") {
+        last = tokens[j + 2].text;
+        j += 2;
+      }
+      return last;
+    };
     /** @type {Set<string> | null} */
     let knownTypes = null;
     const ensureKnownTypes = () => {
@@ -46,12 +61,19 @@ export const unknownType = {
         for (let i = 0; i + 2 < tokens.length; i++) {
           if (tokens[i].text !== "var") continue;
           const typeTok = tokens[i + 2];
-          if (!typeTok || typeTok.kind !== "IDENTIFIER") continue;
-          if (!/^[A-Z]/.test(typeTok.text)) continue;
-          if (known.has(typeTok.text)) continue;
+          // Primitive type tokens (int, float, ...) carry their own
+          // kinds; a following '.' makes this a qualified type whose
+          // LAST segment is the name to judge.
+          if (!typeTok || !/^[A-Za-z_]/.test(typeTok.text)) continue;
+          const typeName = qualifiedLastSegment(i + 2);
+          // The token after the full qualified name must end the type
+          // position (assignment, semicolon, line end, comma, ')');
+          // otherwise this was not a declaration type at all.
+          if (!/^[A-Z]/.test(typeName)) continue;
+          if (known.has(typeName)) continue;
           context.report({
             token: typeTok,
-            message: `Unknown type '${typeTok.text}'.`,
+            message: `Unknown type '${typeName}'.`,
           });
         }
       },
@@ -60,11 +82,13 @@ export const unknownType = {
         const known = ensureKnownTypes();
         if (!known) return;
         for (const param of parseSignatureParams(tokensInRange(tokens, node.start, node.end))) {
-          if (!/^[A-Z]/.test(param.type)) continue;
-          if (known.has(param.type)) continue;
+          const typeIdx = tokens.indexOf(param.typeToken);
+          const typeName = typeIdx >= 0 ? qualifiedLastSegment(typeIdx) : param.type;
+          if (!/^[A-Z]/.test(typeName)) continue;
+          if (known.has(typeName)) continue;
           context.report({
             token: param.typeToken,
-            message: `Unknown type '${param.type}'.`,
+            message: `Unknown type '${typeName}'.`,
           });
         }
       },

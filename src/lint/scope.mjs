@@ -241,7 +241,9 @@ export function importedScope(context) {
  */
 export function collectMemberTypesFromTree(nodes, memberTypes) {
   for (const node of nodes ?? []) {
-    if (node.kind === "Tuple" || node.kind === "Component") {
+    // Graph symbols also carry Property members (typed fields), so a
+    // graph-typed variable's member types resolve the same way.
+    if (node.kind === "Tuple" || node.kind === "Component" || node.kind === "Graph") {
       let fields = memberTypes.get(node.name);
       if (!fields) {
         fields = new Map();
@@ -451,7 +453,9 @@ export function baseTypeName(typeStr) {
   const angle = trimmed.indexOf("<");
   const base = angle >= 0 ? trimmed.slice(0, angle).trim() : trimmed;
   const dot = base.lastIndexOf(".");
-  return dot >= 0 ? base.slice(dot + 1) : base;
+  // Extractor-formatted type strings may contain spaces around dots
+  // ("ProbeTypes . ProbeData") — trim the segment.
+  return dot >= 0 ? base.slice(dot + 1).trim() : base;
 }
 
 /**
@@ -771,7 +775,27 @@ export function collectFunctionDeclared(tokens, fnNode) {
       } else if (typeTokOrEq && /^[A-Za-z_][A-Za-z0-9_]*$/.test(typeTokOrEq.text)) {
         // Primitive type tokens carry their own kinds (INT, FLOAT, ...)
         // rather than IDENTIFIER — accept any word-shaped token here.
-        declare(nameTok.text, typeTokOrEq.text);
+        // Capture the FULL type token run (qualified/generic forms like
+        // ProbeTypes.ProbeData or List<int>) up to '=' — but stop at a
+        // line break once the type is complete, because uninitialized
+        // declarations (`var xs List<int>` with no '=') would otherwise
+        // swallow the following statement (found by whole-tree audit).
+        let typeText = "";
+        let angleDepth = 0;
+        for (let j = i + 2; j < bodyTokens.length; j++) {
+          const tok = bodyTokens[j];
+          if (tok.text === "=" && angleDepth === 0) break;
+          if (tok.text === ";") break;
+          if (tok.text === "<") angleDepth++;
+          else if (tok.text === ">") angleDepth = Math.max(0, angleDepth - 1);
+          if (j > i + 2 && angleDepth === 0 && tok.line > typeTokOrEq.line &&
+              ![".", ",", "("].includes(bodyTokens[j - 1].text) &&
+              tok.text !== "." && tok.text !== "," && tok.text !== "(") {
+            break;
+          }
+          typeText += tok.text;
+        }
+        declare(nameTok.text, typeText);
       }
     }
   }

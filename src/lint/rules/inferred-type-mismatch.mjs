@@ -153,6 +153,62 @@ export const inferredTypeMismatch = {
             }
             continue;
           }
+          // <name>[...].<field> = <typed expr>: element type, then field type.
+          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "[") {
+            let depth = 0;
+            let closeIdx = -1;
+            for (let j = globalIdx + 1; j < tokens.length; j++) {
+              if (tokens[j].text === "[") depth++;
+              else if (tokens[j].text === "]") {
+                depth--;
+                if (depth === 0) { closeIdx = j; break; }
+              }
+            }
+            if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "." &&
+                tokens[closeIdx + 2]?.kind === "IDENTIFIER" && tokens[closeIdx + 3]?.text === "=") {
+              const declaredType = declared.get(tok.text) ?? "";
+              const lm = /^List\s*<([\s\S]*)>$/.exec(declaredType.trim());
+              const elemType = lm ? splitTopLevelParamsString(lm[1])?.[0]?.trim() : null;
+              const fieldType = elemType
+                ? scope.memberTypes.get(baseTypeName(elemType))?.get(tokens[closeIdx + 2].text)
+                : undefined;
+              if (fieldType) {
+                checkExpr(fieldType, closeIdx + 4, exprEndIndex(tokens, closeIdx + 4), tokens[closeIdx + 2]);
+              }
+            }
+            continue;
+          }
+          // <call(...)>.<field> = <typed expr>: call return type, then field type.
+          {
+            const qualifiedCall = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
+              tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
+            const bareCallStart = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
+              !(i > 0 && bodyTokens[i - 1].text === ".");
+            if (qualifiedCall || bareCallStart) {
+              const nameToken = qualifiedCall ? tokens[globalIdx + 2] : tok;
+              const openIdx = qualifiedCall ? globalIdx + 3 : globalIdx + 1;
+              let depth = 0;
+              let closeIdx = -1;
+              for (let j = openIdx; j < tokens.length; j++) {
+                if (tokens[j].text === "(") depth++;
+                else if (tokens[j].text === ")") {
+                  depth--;
+                  if (depth === 0) { closeIdx = j; break; }
+                }
+              }
+              if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "." &&
+                  tokens[closeIdx + 2]?.kind === "IDENTIFIER" && tokens[closeIdx + 3]?.text === "=") {
+                const signatureObj = qualifiedCall
+                  ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
+                  : signaturesBare.get(tok.text);
+                const base = signatureObj?.returnType ? baseTypeName(signatureObj.returnType) : null;
+                const fieldType = base ? scope.memberTypes.get(base)?.get(tokens[closeIdx + 2].text) : undefined;
+                if (fieldType) {
+                  checkExpr(fieldType, closeIdx + 4, exprEndIndex(tokens, closeIdx + 4), tokens[closeIdx + 2]);
+                }
+              }
+            }
+          }
           // <name>.<field> = <typed expr>
           if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
               tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "=") {
@@ -169,7 +225,7 @@ export const inferredTypeMismatch = {
           // mismatched reads — probe-verified 2026-12-12.)
           if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "[") {
             const declaredType = declared.get(tok.text) ?? "";
-            const m = /^(List|Map)\s*<([\s\S]*)>$/.exec(declaredType.trim());
+            const m = /^List\s*<([\s\S]*)>$/.exec(declaredType.trim());
             if (m) {
               let depth = 0;
               let closeIdx = -1;
@@ -181,8 +237,8 @@ export const inferredTypeMismatch = {
                 }
               }
               if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "=") {
-                const parts = splitTopLevelParamsString(m[2]);
-                const elemType = m[1] === "List" ? parts?.[0]?.trim() : parts?.[1]?.trim();
+                const parts = splitTopLevelParamsString(m[1]);
+                const elemType = parts?.[0]?.trim(); // List only: Map index assignment is compiler-lenient (probe 2026-12-12)
                 if (elemType) {
                   checkExpr(elemType, closeIdx + 2, exprEndIndex(tokens, closeIdx + 2), tok);
                 }
