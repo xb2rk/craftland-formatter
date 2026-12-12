@@ -123,6 +123,7 @@ export const FOUNDATIONAL_TYPE_NAMES = new Set([
   "PresentText_Deprecated",
   "ProfilerEntity",
   "ProjectileTrajectory",
+  "Property",
   "QuitMidwayConfig",
   "Rankable",
   "RankableEntity",

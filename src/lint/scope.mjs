@@ -189,7 +189,41 @@ export function importedScope(context) {
     };
     walkTypes(treeSymbols);
   }
-  return { byAlias, exportedNames, typeNames, signatures, unresolvedImports };
+
+  // Foundational libraries are implicitly in scope in FC (the compiler
+  // resolves their symbols without an explicit import in many files).
+  // Merge them dynamically when resolvable so bare-identifier and
+  // arity checks see engine globals; report resolution success so
+  // callers can stay silent in headless environments instead of
+  // flooding false positives.
+  let foundationalResolved = false;
+  for (const baseName of ["StdLibrary.fcc", "EditorGenLib.fcc"]) {
+    try {
+      const resolved = resolveImportPath(context.filePath, baseName);
+      if (!resolved) continue;
+      const index = getFileIndex(resolved);
+      const flat = index?.flatSymbols;
+      if (!flat) continue;
+      foundationalResolved = true;
+      for (const [name, symbol] of flat) {
+        exportedNames.add(name);
+        if (TYPE_KINDS.has(symbol.kind)) typeNames.add(name);
+        if ((symbol.kind === "Function" || symbol.kind === "EventListener") && symbol.signature) {
+          if (!signatures.has(name)) signatures.set(name, symbol.signature);
+        }
+      }
+      const walkFoundationalTypes = (nodes) => {
+        for (const node of nodes ?? []) {
+          if (TYPE_KINDS.has(node.kind)) typeNames.add(node.name);
+          walkFoundationalTypes(node.children);
+        }
+      };
+      walkFoundationalTypes(index.symbols);
+    } catch {
+      // Resolution is best-effort; foundationalResolved stays false.
+    }
+  }
+  return { byAlias, exportedNames, typeNames, signatures, unresolvedImports, foundationalResolved };
 }
 
 /**
@@ -211,6 +245,87 @@ export function countSignatureParams(params) {
   }
   if (depth !== 0) return -1;
   return commas + 1;
+}
+
+/**
+ * Required/total parameter counts for a signature params string.
+ * Parameters with a default (`name Type = value`, '=' at top level)
+ * are optional: callers may omit trailing ones. Returns null when
+ * the string is unbalanced (caller skips the check).
+ *
+ * @param {string} params
+ * @returns {{ required: number, total: number } | null}
+ */
+export function signatureParamRange(params) {
+  if (!params || !params.trim()) return { required: 0, total: 0 };
+  const split = [""];
+  let depth = 0;
+  for (const ch of params) {
+    if (ch === "<" || ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ">" || ch === ")" || ch === "]" || ch === "}") depth--;
+    if (ch === "," && depth === 0) split.push("");
+    else split[split.length - 1] += ch;
+  }
+  if (depth !== 0) return null;
+  let required = 0;
+  for (const part of split) {
+    let d = 0;
+    let hasDefault = false;
+    for (let i = 0; i < part.length; i++) {
+      const ch = part[i];
+      if (ch === "<" || ch === "(" || ch === "[" || ch === "{") d++;
+      else if (ch === ">" || ch === ")" || ch === "]" || ch === "}") d--;
+      else if (ch === "=" && d === 0 && part[i + 1] !== "=" && part[i - 1] !== "!" && part[i - 1] !== "<" && part[i - 1] !== ">") {
+        hasDefault = true;
+      }
+    }
+    if (!hasDefault) required++;
+  }
+  return { required, total: split.length };
+}
+
+/**
+ * Parse (name, type) pairs from Signature-node tokens.
+ * Handles `name Type`, `out var name Type`, and `out name Type` forms.
+ * Type is the first type token (generic base for `List<int>` etc.).
+ *
+ * @param {readonly any[]} sigTokens tokens inside the Signature span
+ * @returns {Array<{ name: string, type: string, nameToken: any, typeToken: any }>}
+ */
+export function parseSignatureParams(sigTokens) {
+  const openIdx = sigTokens.findIndex((t) => t.text === "(");
+  if (openIdx < 0) return [];
+  let depth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < sigTokens.length; i++) {
+    if (sigTokens[i].text === "(") depth++;
+    else if (sigTokens[i].text === ")") {
+      depth--;
+      if (depth === 0) { closeIdx = i; break; }
+    }
+  }
+  if (closeIdx < 0) return [];
+  const inner = sigTokens.slice(openIdx + 1, closeIdx);
+  const parts = [[]];
+  let d = 0;
+  for (const tok of inner) {
+    if (tok.text === "<" || tok.text === "(" || tok.text === "[" || tok.text === "{") d++;
+    else if (tok.text === ">" || tok.text === ")" || tok.text === "]" || tok.text === "}") d--;
+    if (tok.text === "," && d === 0) parts.push([]);
+    else parts.at(-1).push(tok);
+  }
+  const params = [];
+  for (const part of parts) {
+    if (part.length === 0) continue;
+    let nameIdx = 0;
+    if (part[0].text === "out") nameIdx = part[1]?.text === "var" ? 2 : 1;
+    const nameToken = part[nameIdx];
+    const typeToken = part[nameIdx + 1];
+    if (nameToken && typeToken) {
+      params.push({ name: nameToken.text, type: typeToken.text, nameToken, typeToken });
+    }
+  }
+  return params;
 }
 
 /**

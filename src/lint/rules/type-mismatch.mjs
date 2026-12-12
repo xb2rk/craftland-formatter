@@ -10,49 +10,8 @@
  * variables declared more than once in a function are out of scope.
  */
 
-import { literalCompatible, literalKindAt, syntaxTokens, tokensInRange } from "../scope.mjs";
+import { literalCompatible, literalKindAt, parseSignatureParams, syntaxTokens, tokensInRange } from "../scope.mjs";
 
-/**
- * Extract (name, type) pairs from a Signature node's parameter list.
- * Handles `name Type` and `out var name Type` / `out name Type` forms.
- *
- * @param {readonly any[]} sigTokens tokens inside the Signature span
- * @returns {Array<{ name: string, type: string }>}
- */
-function signatureParams(sigTokens) {
-  const openIdx = sigTokens.findIndex((t) => t.text === "(");
-  if (openIdx < 0) return [];
-  let depth = 0;
-  let closeIdx = -1;
-  for (let i = openIdx; i < sigTokens.length; i++) {
-    if (sigTokens[i].text === "(") depth++;
-    else if (sigTokens[i].text === ")") {
-      depth--;
-      if (depth === 0) { closeIdx = i; break; }
-    }
-  }
-  if (closeIdx < 0) return [];
-  const inner = sigTokens.slice(openIdx + 1, closeIdx);
-  const parts = [[]];
-  let d = 0;
-  for (const tok of inner) {
-    if (tok.text === "<" || tok.text === "(" || tok.text === "[" || tok.text === "{") d++;
-    else if (tok.text === ">" || tok.text === ")" || tok.text === "]" || tok.text === "}") d--;
-    if (tok.text === "," && d === 0) parts.push([]);
-    else parts.at(-1).push(tok);
-  }
-  const params = [];
-  for (const part of parts) {
-    const texts = part.map((t) => t.text);
-    if (texts.length === 0) continue;
-    let nameIdx = 0;
-    if (texts[0] === "out") nameIdx = texts[1] === "var" ? 2 : 1;
-    const name = texts[nameIdx];
-    const type = texts[nameIdx + 1];
-    if (name && type) params.push({ name, type });
-  }
-  return params;
-}
 
 /** @type {import("../../types/lint.js").LintRule} */
 export const typeMismatch = {
@@ -78,11 +37,16 @@ export const typeMismatch = {
           else if (!ambiguous.has(name)) declared.set(name, type);
         };
         if (signature) {
-          for (const p of signatureParams(tokensInRange(tokens, signature.start, signature.end))) {
+          for (const p of parseSignatureParams(tokensInRange(tokens, signature.start, signature.end))) {
             declare(p.name, p.type);
           }
         }
 
+        // NOTE: no return-literal check here. The differential probe
+        // (scripts/probe-lint-vs-compiler.mjs, case return-type-mismatch)
+        // proved the real compiler ACCEPTS `return "hello"` in an
+        // int function, so flagging it would be a false positive
+        // against compiler semantics. Revisit only with new evidence.
         const reportIfMismatch = (targetToken, type, valueIndex) => {
           const kind = literalKindAt(tokens, valueIndex);
           if (!kind) return;
@@ -99,6 +63,13 @@ export const typeMismatch = {
         for (let i = 0; i < bodyTokens.length; i++) {
           const tok = bodyTokens[i];
           const globalIdx = tokens.indexOf(tok);
+          // var <name> = <literal> (inferred type recorded for later assignments)
+          if (tok.text === "var" && tokens[globalIdx + 2]?.text === "=") {
+            const name = tokens[globalIdx + 1]?.text;
+            const kind = literalKindAt(tokens, globalIdx + 3);
+            if (name && kind) declare(name, kind);
+            continue;
+          }
           // var <name> <Type> = <literal>
           if (tok.text === "var" && tokens[globalIdx + 3]?.text === "=") {
             const name = tokens[globalIdx + 1]?.text;

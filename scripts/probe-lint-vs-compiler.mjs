@@ -88,6 +88,19 @@ const CASES = [
     source: H(`  func Run() {\n    Math.Abs(1, 2, 3)\n  }`),
     expectCompilerAccept: false,
     expectRule: "call-arity",
+    expectSeverity: "error",
+  },
+  {
+    name: "return-type-mismatch (compiler lenient)",
+    source: H(`  func Run() int {\n    return "hello"\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "type-mismatch",
+  },
+  {
+    name: "bare-unresolved-identifier",
+    source: H(`  func Run() {\n    Math.Abs(DoesNotExistThing)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "unresolved-identifier",
   },
   {
     name: "unknown-type",

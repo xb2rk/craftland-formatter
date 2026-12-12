@@ -7,9 +7,9 @@
     {
       "id": "call-arity",
       "description": "Disallow calls whose argument count does not match the resolved signature.",
-      "defaultSeverity": "warn",
+      "defaultSeverity": "error",
       "category": "correctness",
-      "tier": "B",
+      "tier": "A",
       "officialOverlap": "possible",
       "fixable": false
     },
@@ -114,7 +114,7 @@
     },
     {
       "id": "unknown-type",
-      "description": "Disallow variable declarations whose explicit type name cannot be resolved.",
+      "description": "Disallow variable and parameter types that cannot be resolved.",
       "defaultSeverity": "warn",
       "category": "correctness",
       "tier": "B",

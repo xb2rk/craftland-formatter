@@ -51,6 +51,16 @@ const names = [];
 for (const [name, symbol] of index.flatSymbols) {
   if (TYPE_KINDS.has(symbol.kind)) names.push(name);
 }
+// Compiler-registered builtin types with NO declaration anywhere in the
+// shipped .fcc libraries (verified by grep over the whole release dir):
+// `Property` is used as a parameter/field type across Playable.fcc and
+// StdLibrary.fcc (e.g. SetPropertySmoothly), and `TextureID` appears in
+// StdLibrary's MaterialProperty alias. Without these supplements the
+// unknown-type checker false-positives on every engine file.
+const SUPPLEMENTARY_BUILTIN_TYPES = ["Property", "TextureID"];
+for (const extra of SUPPLEMENTARY_BUILTIN_TYPES) {
+  if (!names.includes(extra)) names.push(extra);
+}
 names.sort();
 
 const outPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lint", "foundational-types.mjs");

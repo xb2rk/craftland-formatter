@@ -1,20 +1,49 @@
 /**
  * @fileoverview Checker rule: unresolved-identifier
  *
- * Flags qualified roots (`Name.member`) whose root name cannot be
- * resolved to an import alias, a declaration of this file, or a symbol
- * exported by an imported file. The compiler rejects such code
+ * Flags names that cannot be resolved: qualified roots (`Name.member`)
+ * and — when the foundational libraries resolved — bare Capitalized
+ * identifiers that are neither declared locally, imported, nor
+ * foundational. The compiler rejects such code
  * (Error_IdentifierUndefined / Error_IdentifierUndefinedInDomain).
  *
- * Lite scope (Tier B): only Capitalized qualified roots are checked.
- * Lowercase locals, bare calls, and member chains are not resolved in
- * this pass — those need the full scoped resolver (Phase 2C follow-up).
- * When any import of the file cannot be resolved through the indexer
- * (e.g. headless CI without Studio libraries), the rule stays silent
- * instead of flooding false positives.
+ * Lite scope (Tier B): locals are a file-wide union (no per-function
+ * scope precision), lowercase bare identifiers are not checked, and
+ * member chains beyond the root are not resolved. When any import of
+ * the file cannot be resolved through the indexer the rule stays
+ * silent instead of flooding false positives.
  */
 
-import { importedScope, ownFlatSymbols, syntaxTokens } from "../scope.mjs";
+import { importedScope, ownFlatSymbols, parseSignatureParams, syntaxTokens, tokensInRange } from "../scope.mjs";
+
+/**
+ * Collect every locally declared name in the file (parameters, `var`
+ * declarations, for-loop variables) as a flat union. This is a lite
+ * scope approximation: a name declared anywhere counts as known
+ * everywhere in the file, which can only under-report (Tier B).
+ *
+ * @param {import("../../types/lint.js").LintContext} context
+ * @param {readonly any[]} tokens syntax tokens
+ * @returns {Set<string>}
+ */
+function collectLocalNames(context, tokens) {
+  const locals = new Set();
+  const visit = (node) => {
+    if (node.kind === "Signature") {
+      for (const p of parseSignatureParams(tokensInRange(tokens, node.start, node.end))) {
+        locals.add(p.name);
+      }
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  if (context.tree) visit(context.tree);
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if ((tokens[i].text === "var" || tokens[i].text === "for") && tokens[i + 1].kind === "IDENTIFIER") {
+      locals.add(tokens[i + 1].text);
+    }
+  }
+  return locals;
+}
 
 const KEYWORDS = new Set([
   "if", "else", "while", "for", "return", "var", "func", "event", "graph",
@@ -55,6 +84,26 @@ export const unresolvedIdentifier = {
           context.report({
             token: root,
             message: `Unresolved identifier '${root.text}'.`,
+          });
+        }
+
+        // Bare Capitalized identifiers (value/type/function positions):
+        // only when foundational libraries resolved, so engine globals
+        // are known and headless CI stays silent instead of flooding.
+        if (!scope.foundationalResolved) return;
+        const locals = collectLocalNames(context, tokens);
+        for (let i = 0; i < tokens.length; i++) {
+          const tok = tokens[i];
+          if (tok.kind !== "IDENTIFIER") continue;
+          if (!/^[A-Z]/.test(tok.text) || KEYWORDS.has(tok.text)) continue;
+          const prev = tokens[i - 1];
+          if (prev?.text === ".") continue; // member segment, handled above
+          if (tokens[i + 1]?.text === ".") continue; // qualified root, handled above
+          if (prev?.text === "func" || prev?.text === "event" || prev?.text === "var") continue; // declaration name
+          if (knownRoots.has(tok.text) || locals.has(tok.text) || scope.typeNames.has(tok.text)) continue;
+          context.report({
+            token: tok,
+            message: `Unresolved identifier '${tok.text}'.`,
           });
         }
       },

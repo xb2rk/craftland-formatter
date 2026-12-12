@@ -7,15 +7,16 @@
  * compiler rejects these (Error_ArgsCountMissMatch, probe-verified
  * 2026-12-12).
  *
- * Tier B (warn) for now: signature strings come from the IDE extractor,
- * so exotic parameter forms (defaults, out-params, function types)
- * can miscount. Only confident parses (balanced top-level commas, no
- * "...") are compared. Promotion to Tier A requires the differential
- * probe suite (scripts/probe-lint-vs-compiler.mjs) covering the forms
- * that appear in the host project.
+ * Tier A (error): promoted after the differential probe passed
+ * (scripts/probe-lint-vs-compiler.mjs, wrong-arity case) AND a
+ * whole-tree run on the host project produced zero findings —
+ * signature strings from the extractor were validated against both.
+ * Parameter defaults widen the accepted range to
+ * required..total; only confident parses (balanced top-level commas,
+ * no "...") are compared, everything else is skipped silently.
  */
 
-import { countSignatureParams, importedScope, ownFlatSymbols, syntaxTokens } from "../scope.mjs";
+import { importedScope, ownFlatSymbols, signatureParamRange, syntaxTokens } from "../scope.mjs";
 
 const NON_CALL_HEADS = new Set([
   "if", "while", "for", "return", "func", "event", "var", "switch",
@@ -62,8 +63,8 @@ function countCallArgs(tokens, i) {
 export const callArity = {
   id: "call-arity",
   description: "Disallow calls whose argument count does not match the resolved signature.",
-  defaultSeverity: "warn",
-  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
+  defaultSeverity: "error",
+  meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
 
   create(context) {
     return {
@@ -87,13 +88,16 @@ export const callArity = {
 
         const checkCall = (nameToken, paramsString, openParenGlobalIdx) => {
           if (!paramsString || paramsString.includes("...")) return;
-          const expected = countSignatureParams(paramsString);
-          if (expected < 0) return;
+          const range = signatureParamRange(paramsString);
+          if (!range) return;
           const actual = countCallArgs(tokens, openParenGlobalIdx);
-          if (actual < 0 || actual === expected) return;
+          if (actual < 0 || (actual >= range.required && actual <= range.total)) return;
+          const expects = range.required === range.total
+            ? `expects ${range.total} argument(s)`
+            : `expects ${range.required}..${range.total} argument(s)`;
           context.report({
             token: nameToken,
-            message: `Call to '${nameToken.text}' expects ${expected} argument(s), got ${actual}.`,
+            message: `Call to '${nameToken.text}' ${expects}, got ${actual}.`,
           });
         };
 
