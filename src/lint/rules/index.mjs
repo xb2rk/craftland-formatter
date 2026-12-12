@@ -16,6 +16,7 @@ import { unknownType } from "./unknown-type.mjs";
 import { missingReturn } from "./missing-return.mjs";
 import { typeMismatch } from "./type-mismatch.mjs";
 import { callArity } from "./call-arity.mjs";
+import { inferredTypeMismatch } from "./inferred-type-mismatch.mjs";
 
 /** @type {readonly import("../../types/lint.js").LintRule[]} */
 export const BUILTIN_RULES = [
@@ -33,6 +34,7 @@ export const BUILTIN_RULES = [
   unknownType,
   missingReturn,
   typeMismatch,
+  inferredTypeMismatch,
   callArity,
 ];
 

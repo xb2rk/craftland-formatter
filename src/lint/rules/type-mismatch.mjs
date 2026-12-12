@@ -1,138 +1,194 @@
 /**
- * @fileoverview Checker rule: type-mismatch
+ * @fileoverview Checker rule: type-mismatch (Tier A, literal scope)
  *
- * Flags literal assignments whose literal kind cannot match the
- * declared scalar type: `var x int = "hello"`, and assignments to a
- * uniquely-declared scalar variable in the same function. The compiler
- * rejects the declaration form (Error_AssignmentTypeNotMatch,
- * probe-verified 2026-12-12) → Tier A for the cases this lite checker
- * can prove. Non-literal values, generic types, member targets, and
- * variables declared more than once in a function are out of scope.
+ * Flags LITERAL assignments whose literal kind cannot match the
+ * declared scalar type — the exact subset the differential probe
+ * (scripts/probe-lint-vs-compiler.mjs) proved the compiler rejects
+ * with Error_AssignmentTypeNotMatch:
+ *   - `var x int = "hello"` declarations
+ *   - assignments of literals to uniquely-declared scalar variables
+ *     (parameters and explicitly/inferred-typed vars)
+ *   - member assignments `d.Count = "hello"` against tuple/component
+ *     field types from imported contracts
+ *   - index assignments `xs[0] = "hello"` against List<T>/Map<K,V>
+ *     element types
+ *   - literal call arguments against resolved parameter types
+ *     (the engine `Number` pseudo-type accepts int/float)
+ *
+ * Non-literal values are deliberately NOT judged here: they belong
+ * to inferred-type-mismatch (Tier B), whose expression inference is
+ * necessarily approximate over token spans. Keeping this rule to
+ * literals is what makes Tier A error severity safe: on the PVZ
+ * tree it produces zero findings.
  */
 
-import { literalCompatible, literalKindAt, parseSignatureParams, syntaxTokens, tokensInRange } from "../scope.mjs";
-
+import {
+  collectFunctionDeclared,
+  collectMemberTypesFromTree,
+  importedScope,
+  literalCompatible,
+  literalKindAt,
+  ownFlatSymbols,
+  ownSymbols,
+  signatureParamType,
+  splitTopLevelParamsString,
+  syntaxTokens,
+  tokensInRange,
+} from "../scope.mjs";
 
 /** @type {import("../../types/lint.js").LintRule} */
 export const typeMismatch = {
   id: "type-mismatch",
-  description: "Disallow literal assignments incompatible with the declared scalar type.",
+  description: "Disallow literal assignments incompatible with the declared scalar type (compiler Error_AssignmentTypeNotMatch parity).",
   defaultSeverity: "error",
   meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
 
   create(context) {
     const tokens = syntaxTokens(context);
+    let cachedScope = null;
+    const getScope = () => {
+      if (cachedScope) return cachedScope;
+      const scope = importedScope(context);
+      collectMemberTypesFromTree(ownSymbols(context), scope.memberTypes);
+      cachedScope = scope;
+      return scope;
+    };
+
     return {
       Function(node) {
-        const signature = (node.children ?? []).find((c) => c.kind === "Signature");
         const body = (node.children ?? []).find((c) => c.kind === "CodeBlock");
         if (!body) return;
+        const { declared, ambiguous } = collectFunctionDeclared(tokens, node);
         const bodyTokens = tokensInRange(tokens, body.start, body.end);
-        /** @type {Map<string, string>} variable -> declared scalar type */
-        const declared = new Map();
-        /** @type {Set<string>} names declared more than once (ambiguous) */
-        const ambiguous = new Set();
-        const declare = (name, type) => {
-          if (declared.has(name) && declared.get(name) !== type) ambiguous.add(name);
-          else if (!ambiguous.has(name)) declared.set(name, type);
-        };
-        if (signature) {
-          for (const p of parseSignatureParams(tokensInRange(tokens, signature.start, signature.end))) {
-            declare(p.name, p.type);
+        const scope = getScope();
+
+        const signaturesBare = new Map();
+        for (const [name, symbol] of ownFlatSymbols(context)) {
+          if ((symbol.kind === "Function" || symbol.kind === "EventListener") && symbol.signature) {
+            signaturesBare.set(name, symbol.signature);
           }
         }
+        for (const [key, signatureObj] of scope.signatures) {
+          if (!key.includes(".") && !signaturesBare.has(key)) signaturesBare.set(key, signatureObj);
+        }
 
-        // NOTE: no return-literal check here. The differential probe
-        // (scripts/probe-lint-vs-compiler.mjs, case return-type-mismatch)
-        // proved the real compiler ACCEPTS `return "hello"` in an
-        // int function, so flagging it would be a false positive
-        // against compiler semantics. Revisit only with new evidence.
-        const reportIfMismatch = (targetToken, type, valueIndex) => {
-          const kind = literalKindAt(tokens, valueIndex);
+        const reportLiteral = (targetToken, expectedType, valueGlobalIdx) => {
+          const kind = literalKindAt(tokens, valueGlobalIdx);
           if (!kind) return;
-          if (literalCompatible(type, kind)) return;
-          const valueToken = tokens[valueIndex]?.text === "-" || tokens[valueIndex]?.text === "+"
-            ? tokens[valueIndex + 1]
-            : tokens[valueIndex];
+          const ok = expectedType === "Number"
+            ? kind === "int" || kind === "float"
+            : literalCompatible(expectedType, kind);
+          if (ok) return;
+          const valueToken = tokens[valueGlobalIdx]?.text === "-" || tokens[valueGlobalIdx]?.text === "+"
+            ? tokens[valueGlobalIdx + 1]
+            : tokens[valueGlobalIdx];
           context.report({
             token: valueToken ?? targetToken,
-            message: `Type mismatch: expected ${type}, actual ${kind}.`,
+            message: `Type mismatch: expected ${expectedType}, actual ${kind}.`,
           });
         };
 
         for (let i = 0; i < bodyTokens.length; i++) {
           const tok = bodyTokens[i];
           const globalIdx = tokens.indexOf(tok);
-          // var <name> = <literal> (inferred type recorded for later assignments)
-          if (tok.text === "var" && tokens[globalIdx + 2]?.text === "=") {
-            const name = tokens[globalIdx + 1]?.text;
-            const kind = literalKindAt(tokens, globalIdx + 3);
-            if (name && kind) declare(name, kind);
-            continue;
-          }
+
           // var <name> <Type> = <literal>
           if (tok.text === "var" && tokens[globalIdx + 3]?.text === "=") {
-            const name = tokens[globalIdx + 1]?.text;
             const type = tokens[globalIdx + 2]?.text;
-            if (name && type) {
-              declare(name, type);
-              reportIfMismatch(tokens[globalIdx + 1], type, globalIdx + 4);
-            }
+            if (type) reportLiteral(tokens[globalIdx + 1], type, globalIdx + 4);
             continue;
           }
-          // <name> = <literal> at a statement boundary: previous syntax
-          // token ends a statement/block or starts a line.
+          // <name> = <literal> at a statement boundary
           if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "=") {
             const prev = bodyTokens[i - 1];
             const atBoundary = !prev || prev.text === ";" || prev.text === "{" || prev.text === "}" ||
               prev.line !== tok.line;
-            if (!atBoundary) continue;
-            const type = declared.get(tok.text);
-            if (!type || ambiguous.has(tok.text)) continue;
-            reportIfMismatch(tok, type, globalIdx + 2);
+            if (atBoundary) {
+              const type = declared.get(tok.text);
+              if (type && !ambiguous.has(tok.text)) {
+                reportLiteral(tok, type, globalIdx + 2);
+              }
+            }
+            continue;
           }
-        }
-
-        // Binary literal operands: literal `1 + "s"` is rejected by
-        // the compiler (AssignmentTypeNotMatch family, probe-verified).
-        // Identifier operands are NOT judged here: in a concat chain
-        // (`"id=" + mutationId + " at row=" + rowIndex`) the immediate
-        // left token of the second '+' is an identifier whose category
-        // says nothing about the accumulated expression type, and
-        // string-first concatenation is legal FC in shipping code.
-        const operandCategory = (tokIdx) => {
-          const kind = literalKindAt(tokens, tokIdx);
-          if (!kind) return null;
-          return kind === "string" ? "string" : "number";
-        };
-        for (let i = 0; i < bodyTokens.length; i++) {
-          const op = bodyTokens[i];
-          if (op.text !== "+" && op.text !== "-" && op.text !== "*" && op.text !== "/") continue;
-          const globalIdx = tokens.indexOf(op);
-          // Left operand is the immediately preceding token; a leading
-          // unary minus belongs to the left literal (`-1 + "s"`), which
-          // literalKindAt on the operand start already accounts for by
-          // classifying the token before the operator only when it is a
-          // literal/identifier itself.
-          const leftTok = tokens[globalIdx - 1];
-          if (!leftTok) continue;
-          const leftIdx = leftTok.text === "-" && tokens[globalIdx - 2]
-            ? globalIdx - 2
-            : globalIdx - 1;
-          const left = operandCategory(leftIdx);
-          if (!left) continue;
-          const rightStart = tokens[globalIdx + 1]?.text === "-" || tokens[globalIdx + 1]?.text === "+"
-            ? globalIdx + 1
-            : globalIdx + 1;
-          const right = operandCategory(rightStart);
-          if (!right) continue;
-          // Only numeric-left + string-right is a compiler rejection;
-          // string-first concatenation is legal FC (see header note).
-          if (!(left === "number" && right === "string")) continue;
-          context.report({
-            token: op,
-            message: `Type mismatch: operator '${op.text}' between ${left} and ${right} operands.`,
-          });
+          // <name>.<field> = <literal>
+          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
+              tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "=") {
+            const baseType = declared.get(tok.text);
+            const base = baseType ? baseType.split("<")[0].split(".").at(-1) : null;
+            const fieldType = base ? scope.memberTypes.get(base)?.get(tokens[globalIdx + 2].text) : undefined;
+            if (fieldType) reportLiteral(tokens[globalIdx + 2], fieldType, globalIdx + 4);
+            continue;
+          }
+          // <name>[...] = <literal> against List<T>/Map<K,V> element types
+          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "[") {
+            const declaredType = declared.get(tok.text) ?? "";
+            const m = /^(List|Map)\s*<([\s\S]*)>$/.exec(declaredType.trim());
+            if (m) {
+              let depth = 0;
+              let closeIdx = -1;
+              for (let j = globalIdx + 1; j < tokens.length; j++) {
+                if (tokens[j].text === "[") depth++;
+                else if (tokens[j].text === "]") {
+                  depth--;
+                  if (depth === 0) { closeIdx = j; break; }
+                }
+              }
+              if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "=") {
+                const parts = splitTopLevelParamsString(m[2]);
+                const elemType = m[1] === "List" ? parts?.[0]?.trim() : parts?.[1]?.trim();
+                if (elemType) reportLiteral(tok, elemType, closeIdx + 2);
+              }
+            }
+            continue;
+          }
+          // Literal call arguments vs resolved parameter types.
+          const qualified = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
+            tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
+          const bare = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
+            !(i > 0 && bodyTokens[i - 1].text === ".") &&
+            !(i > 0 && (bodyTokens[i - 1].text === "func" || bodyTokens[i - 1].text === "event"));
+          if (qualified || bare) {
+            const nameToken = qualified ? tokens[globalIdx + 2] : tok;
+            const openIdx = qualified ? globalIdx + 3 : globalIdx + 1;
+            const signatureObj = qualified
+              ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
+              : signaturesBare.get(tok.text);
+            if (!signatureObj) continue;
+            const paramTypes = (splitTopLevelParamsString(signatureObj.params) ?? [])
+              .map((part) => signatureParamType(part));
+            // Walk arguments at top level, checking literal kinds.
+            let depth = 0;
+            let argPos = 0;
+            let expectValue = true;
+            for (let j = openIdx; j < tokens.length; j++) {
+              const t = tokens[j];
+              if (t.text === "(" || t.text === "[" || t.text === "{") { depth++; continue; }
+              if (t.text === ")" || t.text === "]" || t.text === "}") {
+                depth--;
+                if (depth === 0) break;
+                continue;
+              }
+              if (depth !== 1) continue;
+              if (t.text === ",") { argPos++; expectValue = true; continue; }
+              if (!expectValue) continue;
+              expectValue = false;
+              const paramType = paramTypes[argPos];
+              if (!paramType) continue;
+              const kind = literalKindAt(tokens, j);
+              if (!kind) continue;
+              const ok = paramType === "Number"
+                ? kind === "int" || kind === "float"
+                : literalCompatible(paramType, kind);
+              if (!ok) {
+                const valueToken = t.text === "-" || t.text === "+" ? tokens[j + 1] : t;
+                context.report({
+                  token: valueToken ?? nameToken,
+                  message: `Argument ${argPos + 1} to '${nameToken.text}' expects ${paramType}, actual ${kind}.`,
+                });
+              }
+            }
+          }
         }
       },
     };

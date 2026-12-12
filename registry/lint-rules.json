@@ -23,6 +23,15 @@
       "fixable": false
     },
     {
+      "id": "inferred-type-mismatch",
+      "description": "Disallow assignments/call arguments whose inferred expression type mismatches the declared type (warn-tier typed inference).",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
       "id": "missing-return",
       "description": "Disallow functions with a declared return type that can finish without returning.",
       "defaultSeverity": "error",
@@ -105,7 +114,7 @@
     },
     {
       "id": "type-mismatch",
-      "description": "Disallow literal assignments incompatible with the declared scalar type.",
+      "description": "Disallow literal assignments incompatible with the declared scalar type (compiler Error_AssignmentTypeNotMatch parity).",
       "defaultSeverity": "error",
       "category": "correctness",
       "tier": "A",

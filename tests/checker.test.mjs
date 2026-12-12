@@ -111,7 +111,7 @@ test("checker: type-mismatch tracks inferred vars and return literals", () => {
 
 test("checker: type-mismatch binary literal operands and call argument literals", () => {
   const binary = H(`  func Run() {\n    var x = 1 + "s"\n    Math.Abs(x)\n  }`);
-  const binaryHits = byRule(lintSource(binary, {}, "Fixture.fcg").lintResult, "type-mismatch");
+  const binaryHits = byRule(lintSource(binary, {}, "Fixture.fcg").lintResult, "inferred-type-mismatch");
   assert.equal(binaryHits.length, 1);
   assert.match(binaryHits[0].message, /operator '\+'/);
 
@@ -119,7 +119,7 @@ test("checker: type-mismatch binary literal operands and call argument literals"
   assert.equal(byRule(lintSource(concat, {}, "Fixture.fcg").lintResult, "type-mismatch").length, 0);
 
   const argMismatch = H(`  func Run() {\n    Math.Abs("hello")\n  }`);
-  const argHits = byRule(lintSource(argMismatch, {}, "Fixture.fcg").lintResult, "call-arity");
+  const argHits = byRule(lintSource(argMismatch, {}, "Fixture.fcg").lintResult, "type-mismatch");
   for (const hit of argHits) {
     assert.match(hit.message, /Argument 1.*expects/);
   }
@@ -135,6 +135,24 @@ test("checker: block-scope leak and param shadowing", () => {
   const shadowHits = byRule(lintSource(shadow, {}, "Fixture.fcg").lintResult, "duplicate-definition");
   assert.equal(shadowHits.length, 1);
   assert.match(shadowHits[0].message, /'x'/);
+});
+
+test("checker: typed expressions — member/index/call-arg mismatches", () => {
+  const memberBad = H(`  func Run() {\n    var x int = 1\n    var y = x + "s"\n    Math.Abs(y)\n  }`);
+  const memberHits = byRule(lintSource(memberBad, {}, "Fixture.fcg").lintResult, "inferred-type-mismatch");
+  assert.ok(memberHits.length >= 1, "numeric var + string literal must flag");
+
+  // int -> string parameter is compiler-accepted coercion (probe-verified).
+  const argVar = H(`  func TakesText(s string) {\n    Math.Abs(1)\n  }\n  func Run() {\n    var n int = 1\n    TakesText(n)\n  }`);
+  assert.equal(byRule(lintSource(argVar, {}, "Fixture.fcg").lintResult, "inferred-type-mismatch").length, 0);
+
+  const argVarBad = H(`  func TakesNum(v int) {\n    Math.Abs(v)\n  }\n  func Run() {\n    var s string = "x"\n    TakesNum(s)\n  }`);
+  const argVarHits = byRule(lintSource(argVarBad, {}, "Fixture.fcg").lintResult, "inferred-type-mismatch");
+  assert.ok(argVarHits.some((d) => /Argument 1/.test(d.message)), "string var passed to int param must flag");
+
+  const argExpr = H(`  func TakesNum(v int) {\n    Math.Abs(v)\n  }\n  func Run() {\n    TakesNum("a" + "b")\n  }`);
+  const argExprHits = byRule(lintSource(argExpr, {}, "Fixture.fcg").lintResult, "inferred-type-mismatch");
+  assert.ok(argExprHits.some((d) => /Argument 1/.test(d.message)), "string expr passed to Number param must flag");
 });
 
 test("checker: call-arity flags wrong argument counts against resolved signatures", () => {

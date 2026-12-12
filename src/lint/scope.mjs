@@ -141,6 +141,8 @@ export function importedScope(context) {
   // with and without a Studio install (see foundational-types.mjs).
   const typeNames = new Set([...ALWAYS_KNOWN_TYPES, ...FOUNDATIONAL_TYPE_NAMES]);
   const signatures = new Map();
+  /** @type {Map<string, Map<string, string>>} type name -> field name -> field type */
+  const memberTypes = new Map();
   const unresolvedImports = [];
   if (!context.filePath) {
     // In-memory buffers (tests, unsaved editors): imports cannot be
@@ -150,7 +152,7 @@ export function importedScope(context) {
       byAlias.set(binding, { rawPath, flat: null });
       unresolvedImports.push(binding);
     }
-    return { byAlias, exportedNames, typeNames, signatures, unresolvedImports };
+    return { byAlias, exportedNames, typeNames, signatures, unresolvedImports, memberTypes, foundationalResolved: false };
   }
 
   for (const { binding, rawPath } of importBindings(context)) {
@@ -188,6 +190,7 @@ export function importedScope(context) {
       }
     };
     walkTypes(treeSymbols);
+    collectMemberTypesFromTree(treeSymbols, memberTypes);
   }
 
   // Foundational libraries are implicitly in scope in FC (the compiler
@@ -219,11 +222,39 @@ export function importedScope(context) {
         }
       };
       walkFoundationalTypes(index.symbols);
+      collectMemberTypesFromTree(index.symbols, memberTypes);
     } catch {
       // Resolution is best-effort; foundationalResolved stays false.
     }
   }
-  return { byAlias, exportedNames, typeNames, signatures, unresolvedImports, foundationalResolved };
+  return { byAlias, exportedNames, typeNames, signatures, unresolvedImports, memberTypes, foundationalResolved };
+}
+
+/**
+ * Collect Tuple/Component field types from a symbol tree into
+ * memberTypes: type name -> (field name -> field type string).
+ * Field type is the first word of the extractor's Property detail
+ * (e.g. "int = 0" -> "int", "List<int> = nil" -> "List<int>").
+ *
+ * @param {any[]} nodes
+ * @param {Map<string, Map<string, string>>} memberTypes
+ */
+export function collectMemberTypesFromTree(nodes, memberTypes) {
+  for (const node of nodes ?? []) {
+    if (node.kind === "Tuple" || node.kind === "Component") {
+      let fields = memberTypes.get(node.name);
+      if (!fields) {
+        fields = new Map();
+        memberTypes.set(node.name, fields);
+      }
+      for (const child of node.children ?? []) {
+        if (child.kind !== "Property") continue;
+        const typeWord = String(child.detail ?? "").trim().split(/\s+/)[0];
+        if (typeWord) fields.set(child.name, typeWord);
+      }
+    }
+    collectMemberTypesFromTree(node.children, memberTypes);
+  }
 }
 
 /**
@@ -399,7 +430,11 @@ export function literalCompatible(declaredType, literalKind) {
       return literalKind === "int" || literalKind === "float";
     case "string":
     case "LocString":
-      return literalKind === "string";
+      // Probe-verified: the compiler coerces numeric literals/values
+      // into string parameters and declarations (int-lit-to-string-param
+      // exits 0), so numeric -> string is compatible in both directions
+      // of the checker. String -> numeric remains a mismatch.
+      return literalKind === "string" || literalKind === "int" || literalKind === "float";
     case "bool":
       return literalKind === "bool";
     default:
@@ -408,3 +443,409 @@ export function literalCompatible(declaredType, literalKind) {
 }
 
 export { SCALAR_TYPES };
+
+/** Strip qualifiers/generics from a type string to its base name. */
+export function baseTypeName(typeStr) {
+  if (!typeStr) return null;
+  const trimmed = String(typeStr).trim();
+  const angle = trimmed.indexOf("<");
+  const base = angle >= 0 ? trimmed.slice(0, angle).trim() : trimmed;
+  const dot = base.lastIndexOf(".");
+  return dot >= 0 ? base.slice(dot + 1) : base;
+}
+
+/**
+ * Infer the type of an expression over a syntax-token slice.
+ *
+ * Scope of the inference is deliberately the probe-proven subset
+ * (2026-12-12 differential probes): literals, identifiers with known
+ * declared types, member access on known tuple/component types,
+ * list/map indexing (reads yield element type; the compiler is
+ * lenient on mismatched reads — callers must not flag those),
+ * resolved calls, parentheses, unary -, and binary operators with
+ * LEFT-DRIVEN typing (numeric-left + string-right is a compiler
+ * rejection; string-left concatenation coerces and is accepted).
+ * Anything else yields type null ("unknown — do not judge").
+ *
+ * @param {readonly any[]} tokens syntax tokens of the whole file
+ * @param {number} start first token index of the expression
+ * @param {number} end exclusive end index
+ * @param {{
+ *   declared: Map<string, string>,
+ *   memberTypes: Map<string, Map<string, string>>,
+ *   signaturesQualified: Map<string, { params: string, returnType: string }>,
+ *   signaturesBare: Map<string, { params: string, returnType: string }>,
+ * }} env
+ * @returns {{ type: string | null, issues: Array<{ token: any, message: string }> }}
+ */
+export function inferExprType(tokens, start, end, env) {
+  const issues = [];
+  let pos = start;
+  const peek = () => tokens[pos];
+  const categoryOf = (type) => {
+    if (!type) return null;
+    if (type === "string" || type === "LocString") return "string";
+    if (type === "int" || type === "int64" || type === "float" || type === "Number") return "number";
+    if (type === "bool") return "bool";
+    return "other";
+  };
+
+  function parsePrimary() {
+    const tok = peek();
+    if (!tok || pos >= end) return { type: null, first: tok };
+    if (tok.text === "(") {
+      pos++;
+      const inner = parseComparison();
+      if (peek()?.text === ")") pos++;
+      return inner;
+    }
+    if (tok.text === "-" || tok.text === "+") {
+      const signTok = tok;
+      pos++;
+      const operand = parsePrimary();
+      return { type: operand.type, first: signTok };
+    }
+    const first = tok;
+    const kind = literalKindAt(tokens, pos);
+    if (kind) {
+      // literalKindAt may consume a leading sign via its own lookahead;
+      // here tok is the literal token itself (sign handled above).
+      pos++;
+      return { type: kind, first };
+    }
+    if (tok.kind === "IDENTIFIER") {
+      pos++;
+      return { type: env.declared.get(tok.text) ?? null, first, rootName: tok.text };
+    }
+    pos++;
+    return { type: null, first };
+  }
+
+  function parsePostfix() {
+    let node = parsePrimary();
+    let chain = node.rootName ?? null;
+    while (pos < end) {
+      const tok = peek();
+      // Generic angle group glued to the previous token (`thisEntity<T>`,
+      // `entity<Player>`): skip it_balanced so '<' is never mistaken for
+      // a comparison. Spaced `a < b` comparisons are unaffected.
+      if (tok?.text === "<" && pos > start && tokens[pos - 1].end === tok.start) {
+        let angle = 0;
+        while (pos < end) {
+          const t = tokens[pos].text;
+          pos++;
+          if (t === "<") angle++;
+          else if (t === ">") angle--;
+          else if (t === ">>") angle -= 2;
+          if (angle <= 0) break;
+        }
+        chain = null;
+        continue;
+      }
+      // Cast: `expr as Type` (type may be qualified and/or generic).
+      if (tok?.text === "as") {
+        pos++;
+        const typeParts = [];
+        while (pos < end && (peek()?.kind === "IDENTIFIER" || peek()?.text === ".")) {
+          typeParts.push(peek().text);
+          pos++;
+          if (peek()?.text === "<") {
+            let angle = 0;
+            while (pos < end) {
+              const t = tokens[pos].text;
+              typeParts.push(t);
+              pos++;
+              if (t === "<") angle++;
+              else if (t === ">") angle--;
+              else if (t === ">>") angle -= 2;
+              if (angle <= 0) break;
+            }
+          }
+          if (peek()?.text !== ".") break;
+        }
+        if (typeParts.length > 0) node = { type: typeParts.join(""), first: node.first };
+        chain = null;
+        continue;
+      }
+      if (tok?.text === ".") {
+        const memberTok = tokens[pos + 1];
+        if (!memberTok) break;
+        if (tokens[pos + 2]?.text === "(") {
+          // Call: chain.member(...)
+          const qualified = chain ? `${chain}.${memberTok.text}` : memberTok.text;
+          const signature = env.signaturesQualified.get(qualified);
+          if (!signature) {
+            // Unknown callee: consume the argument list, type unknown.
+            pos += 2;
+            skipBalancedParens();
+            node = { type: null, first: node.first };
+            chain = null;
+            continue;
+          }
+          pos += 2; // move to '('
+          consumeCallArgs();
+          node = { type: signature.returnType || null, first: node.first };
+          chain = null;
+          continue;
+        }
+        // Plain member access.
+        pos += 2;
+        const base = baseTypeName(node.type);
+        const fieldType = base ? env.memberTypes.get(base)?.get(memberTok.text) : undefined;
+        node = { type: fieldType ?? null, first: node.first };
+        chain = null;
+        continue;
+      }
+      if (tok?.text === "[") {
+        // Indexing: List<T> -> T, Map<K,V> -> V, otherwise unknown.
+        pos++;
+        parseComparison();
+        if (peek()?.text === "]") pos++;
+        node = { type: indexElementType(node.type), first: node.first };
+        chain = null;
+        continue;
+      }
+      if (tok?.text === "(") {
+        // Bare call on the current node (root identifier function).
+        const signature = node.rootName ? env.signaturesBare.get(node.rootName) : undefined;
+        consumeCallArgs();
+        node = { type: signature?.returnType || null, first: node.first };
+        chain = null;
+        continue;
+      }
+      break;
+    }
+    return node;
+  }
+
+  function skipBalancedParens() {
+    if (peek()?.text !== "(") return;
+    let depth = 0;
+    while (pos < end) {
+      const t = tokens[pos].text;
+      pos++;
+      if (t === "(") depth++;
+      else if (t === ")") {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+  }
+
+  function consumeCallArgs() {
+    if (peek()?.text !== "(") return;
+    pos++; // '('
+    let depth = 1;
+    while (pos < end && depth > 0) {
+      const before = pos;
+      parseComparison();
+      if (pos === before) pos++; // guarantee progress on stray tokens
+      if (peek()?.text === ",") pos++;
+      else if (peek()?.text === ")") { pos++; depth = 0; }
+    }
+  }
+
+  function indexElementType(baseType) {
+    if (!baseType) return null;
+    const m = /^(List|Map)\s*<([\s\S]*)>$/.exec(String(baseType).trim());
+    if (!m) return null;
+    if (m[1] === "List") return m[2].trim();
+    const parts = splitTopLevelParamsString(m[2]);
+    return parts && parts.length === 2 ? parts[1].trim() : null;
+  }
+
+  function parseMultiplicative() {
+    let left = parsePostfix();
+    while (pos < end && (peek()?.text === "*" || peek()?.text === "/")) {
+      const op = peek();
+      pos++;
+      const right = parsePostfix();
+      left = combineBinary(left, op, right);
+    }
+    return left;
+  }
+
+  function combineBinary(left, op, right) {
+    const lc = categoryOf(left.type);
+    const rc = categoryOf(right.type);
+    const first = left.first ?? op;
+    if (["+", "-", "*", "/", "&", "|", "^", "<<", ">>"].includes(op.text)) {
+      if (lc === "number" && rc === "string") {
+        issues.push({
+          token: right.first ?? op,
+          message: `Type mismatch: operator '${op.text}' between number and string operands.`,
+        });
+        return { type: left.type, first };
+      }
+      if (lc === "string") return { type: "string", first };
+      if (lc === "number" && rc === "number") {
+        const type = left.type === "float" || right.type === "float" ? "float"
+          : left.type === "Number" || right.type === "Number" ? "Number"
+          : "int";
+        return { type, first };
+      }
+      return { type: null, first };
+    }
+    // Comparisons and logical operators: compiler is lenient, result bool.
+    return { type: "bool", first };
+  }
+
+  function parseAdditive() {
+    let left = parseMultiplicative();
+    while (pos < end) {
+      const text = peek()?.text ?? "";
+      // The lexer emits shift operators as two adjacent '<'/'>' tokens;
+      // treat an adjacent pair as one shift operator at additive level
+      // (spaced `a < b < c` comparisons stay comparisons).
+      const isShiftPair = (text === "<" || text === ">") &&
+        tokens[pos + 1]?.text === text && tokens[pos].end === tokens[pos + 1].start;
+      if (isShiftPair) {
+        const op = { text: text + text, start: peek().start, end: tokens[pos + 1].end };
+        pos += 2;
+        const right = parseMultiplicative();
+        left = combineBinary(left, op, right);
+        continue;
+      }
+      if (!["+", "-", "&", "|", "^", "<<", ">>"].includes(text)) break;
+      const op = peek();
+      pos++;
+      const right = parseMultiplicative();
+      left = combineBinary(left, op, right);
+    }
+    return left;
+  }
+
+  function parseComparison() {
+    let left = parseAdditive();
+    while (pos < end && ["==", "!=", "<", ">", "<=", ">=", "&&", "||"].includes(peek()?.text ?? "")) {
+      const op = peek();
+      pos++;
+      const right = parseAdditive();
+      left = combineBinary(left, op, right);
+    }
+    return left;
+  }
+
+  const result = parseComparison();
+  return { type: result.type, issues };
+}
+
+/**
+ * Collect the declared-name map for one function node: parameters
+ * (from its Signature) plus `var` declarations in its body, including
+ * inferred literal types (`var x = 1` -> int). Names declared with
+ * conflicting types land in `ambiguous` and must not be judged.
+ * Shared by type-mismatch (Tier A literal checks) and
+ * inferred-type-mismatch (Tier B typed-expression checks).
+ *
+ * @param {readonly any[]} tokens syntax tokens of the file
+ * @param {any} fnNode Function/EventListener CST node
+ * @returns {{ declared: Map<string, string>, ambiguous: Set<string>, body: any, signature: any }}
+ */
+export function collectFunctionDeclared(tokens, fnNode) {
+  const signature = (fnNode.children ?? []).find((c) => c.kind === "Signature");
+  const body = (fnNode.children ?? []).find((c) => c.kind === "CodeBlock");
+  /** @type {Map<string, string>} */
+  const declared = new Map();
+  /** @type {Set<string>} */
+  const ambiguous = new Set();
+  const declare = (name, type) => {
+    if (declared.has(name) && declared.get(name) !== type) ambiguous.add(name);
+    else if (!ambiguous.has(name)) declared.set(name, type);
+  };
+  if (signature) {
+    for (const p of parseSignatureParams(tokensInRange(tokens, signature.start, signature.end))) {
+      declare(p.name, p.type);
+    }
+  }
+  if (body) {
+    const bodyTokens = tokensInRange(tokens, body.start, body.end);
+    for (let i = 0; i < bodyTokens.length; i++) {
+      if (bodyTokens[i].text !== "var") continue;
+      const nameTok = bodyTokens[i + 1];
+      const typeTokOrEq = bodyTokens[i + 2];
+      if (!nameTok || nameTok.kind !== "IDENTIFIER") continue;
+      if (typeTokOrEq?.text === "=") {
+        const kind = literalKindAt(bodyTokens, i + 3);
+        if (kind) declare(nameTok.text, kind);
+      } else if (typeTokOrEq && /^[A-Za-z_][A-Za-z0-9_]*$/.test(typeTokOrEq.text)) {
+        // Primitive type tokens carry their own kinds (INT, FLOAT, ...)
+        // rather than IDENTIFIER — accept any word-shaped token here.
+        declare(nameTok.text, typeTokOrEq.text);
+      }
+    }
+  }
+  return { declared, ambiguous, body, signature };
+}
+
+/**
+ * Exclusive end index of the expression starting at `start`:
+ * statement boundary (';' or closing bracket at depth 0) or a line
+ * break after a complete operand.
+ *
+ * @param {readonly any[]} tokens
+ * @param {number} start
+ * @returns {number}
+ */
+export function exprEndIndex(tokens, start) {
+  let depth = 0;
+  const startLine = tokens[start]?.line;
+  for (let i = start; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth++;
+    else if (tok.text === ")" || tok.text === "]" || tok.text === "}") {
+      if (depth === 0) return i;
+      depth--;
+    } else if (tok.text === ";" && depth === 0) {
+      return i;
+    }
+    // Closing brackets never end the expression by line break: in
+    // `Foo(a,\n b) >= 0` the ')' on the later line is still part of it,
+    // and a following binary operator on that same later line continues
+    // the expression too.
+    const isContinuationOp = ["+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "=", ":=", ",", ".", "(", "&", "|", "^", "<<", ">>"].includes(tok.text);
+    if (i > start && depth === 0 && tok.line > startLine && !isContinuationOp && tok.text !== ")" && tok.text !== "]" && tok.text !== "}") {
+      const prev = tokens[i - 1];
+      if (!["+", "-", "*", "/", "%", "&&", "||", "==", "!=", "<", ">", "<=", ">=", "=", ":=", ",", ".", "("].includes(prev.text)) {
+        return i;
+      }
+    }
+  }
+  return tokens.length;
+}
+
+/**
+ * Split a call argument list starting at tokens[openIdx] === "(" into
+ * [start, end) token ranges per argument (trailing comma ignored).
+ * Returns null when unbalanced.
+ *
+ * @param {readonly any[]} tokens
+ * @param {number} openIdx
+ * @returns {Array<{ start: number, end: number }> | null}
+ */
+export function callArgTokenRanges(tokens, openIdx) {
+  const ranges = [];
+  let depth = 0;
+  let angleDepth = 0;
+  let argStart = openIdx + 1;
+  for (let j = openIdx; j < tokens.length; j++) {
+    const tok = tokens[j];
+    const prev = tokens[j - 1];
+    if (tok.text === "<" && prev && prev.end === tok.start) angleDepth++;
+    else if (tok.text === ">" && angleDepth > 0 && prev && prev.end === tok.start) angleDepth--;
+    else if (tok.text === ">>" && angleDepth >= 2 && prev && prev.end === tok.start) angleDepth -= 2;
+    if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth++;
+    else if (tok.text === ")" || tok.text === "]" || tok.text === "}") {
+      depth--;
+      if (depth === 0) {
+        if (argStart < j && tokens[argStart]) ranges.push({ start: argStart, end: j });
+        // Drop a trailing-comma phantom range (argStart at the close).
+        return ranges.filter((r) => r.start < r.end);
+      }
+    } else if (tok.text === "," && depth === 1 && angleDepth === 0) {
+      ranges.push({ start: argStart, end: j });
+      argStart = j + 1;
+    }
+  }
+  return null;
+}

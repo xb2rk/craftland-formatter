@@ -16,7 +16,7 @@
  * no "...") are compared, everything else is skipped silently.
  */
 
-import { importedScope, literalCompatible, literalKindAt, ownFlatSymbols, signatureParamRange, signatureParamType, splitTopLevelParamsString, syntaxTokens } from "../scope.mjs";
+import { importedScope, ownFlatSymbols, signatureParamRange, syntaxTokens } from "../scope.mjs";
 
 const NON_CALL_HEADS = new Set([
   "if", "while", "for", "return", "func", "event", "var", "switch",
@@ -113,28 +113,6 @@ export const callArity = {
               message: `Call to '${nameToken.text}' ${expects}, got ${actual}.`,
             });
             return;
-          }
-          // Literal argument vs declared parameter type (compiler
-          // Error_AssignmentTypeNotMatch parity, probe-verified).
-          // Only scalar/Number parameters are judged; `Number` is the
-          // engine numeric pseudo-type accepting int and float.
-          const parts = splitTopLevelParamsString(paramsString) ?? [];
-          for (let pos = 0; pos < scanned.starts.length && pos < parts.length; pos++) {
-            const paramType = signatureParamType(parts[pos]);
-            if (!paramType) continue;
-            const kind = literalKindAt(tokens, scanned.starts[pos]);
-            if (!kind) continue;
-            const ok = paramType === "Number"
-              ? kind === "int" || kind === "float"
-              : literalCompatible(paramType, kind);
-            if (!ok) {
-              const startTok = tokens[scanned.starts[pos]];
-              const valueTok = startTok.text === "-" || startTok.text === "+" ? tokens[scanned.starts[pos] + 1] : startTok;
-              context.report({
-                token: valueTok ?? nameToken,
-                message: `Argument ${pos + 1} to '${nameToken.text}' expects ${paramType}, actual ${kind}.`,
-              });
-            }
           }
         };
 
