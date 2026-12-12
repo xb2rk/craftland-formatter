@@ -446,6 +446,87 @@ export function literalCompatible(declaredType, literalKind) {
 
 export { SCALAR_TYPES };
 
+/**
+ * Element type of a List<T>/Map<K,V> type string.
+ * @returns {{ type: string, viaMap: boolean } | null}
+ */
+export function indexElementTypeOf(typeStr) {
+  if (!typeStr) return null;
+  const m = /^(List|Map)\s*<([\s\S]*)>$/.exec(String(typeStr).trim());
+  if (!m) return null;
+  const parts = splitTopLevelParamsString(m[2]);
+  if (m[1] === "List") {
+    const type = parts?.[0]?.trim();
+    return type ? { type, viaMap: false } : null;
+  }
+  return parts && parts.length === 2 ? { type: parts[1].trim(), viaMap: true } : null;
+}
+
+/**
+ * Index of the token matching the opener at `openIdx` (depth counting),
+ * or -1 when unbalanced within `tokens`.
+ */
+export function findMatchingToken(tokens, openIdx, openText, closeText) {
+  let depth = 0;
+  for (let j = openIdx; j < tokens.length; j++) {
+    if (tokens[j].text === openText) depth++;
+    else if (tokens[j].text === closeText) {
+      depth--;
+      if (depth === 0) return j;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Resolve an assignment-target chain starting at `startIdx`:
+ * consecutive `[...]` index segments and `.field` member segments
+ * applied to `initialType` (probe-verified shapes, 2026-12-12:
+ * `xs[0][1].Count`, `m["k"][0]`, `Make().Inner.Count`,
+ * `Make()[0].Count`). Stops before a call segment (`a.B(...)` is a
+ * call, not a plain field read) and returns null when any step cannot
+ * be resolved confidently.
+ *
+ * @returns {{ type: string, nextIdx: number, lastKind: string, lastFieldToken: any } | null}
+ *   `nextIdx` is the first token after the chain (callers expect `=`).
+ */
+export function resolveTargetChain(tokens, startIdx, initialType, memberTypes) {
+  let type = initialType ?? null;
+  let idx = startIdx;
+  let segments = 0;
+  let lastKind = null;
+  let lastFieldToken = null;
+  while (type) {
+    const tok = tokens[idx];
+    if (tok?.text === "[") {
+      const closeIdx = findMatchingToken(tokens, idx, "[", "]");
+      if (closeIdx < 0) return null;
+      const elt = indexElementTypeOf(type);
+      if (!elt) return null;
+      type = elt.type;
+      lastKind = elt.viaMap ? "mapIndex" : "listIndex";
+      lastFieldToken = null;
+      idx = closeIdx + 1;
+      segments++;
+      continue;
+    }
+    if (tok?.text === "." && tokens[idx + 1]?.kind === "IDENTIFIER" && tokens[idx + 2]?.text !== "(") {
+      const base = baseTypeName(type);
+      const fieldType = base ? memberTypes.get(base)?.get(tokens[idx + 1].text) : undefined;
+      if (!fieldType) return null;
+      type = fieldType;
+      lastKind = "member";
+      lastFieldToken = tokens[idx + 1];
+      idx += 2;
+      segments++;
+      continue;
+    }
+    break;
+  }
+  if (segments === 0) return null;
+  return { type, nextIdx: idx, lastKind, lastFieldToken };
+}
+
 /** Strip qualifiers/generics from a type string to its base name. */
 export function baseTypeName(typeStr) {
   if (!typeStr) return null;
@@ -462,14 +543,17 @@ export function baseTypeName(typeStr) {
  * Infer the type of an expression over a syntax-token slice.
  *
  * Scope of the inference is deliberately the probe-proven subset
- * (2026-12-12 differential probes): literals, identifiers with known
- * declared types, member access on known tuple/component types,
- * list/map indexing (reads yield element type; the compiler is
- * lenient on mismatched reads — callers must not flag those),
- * resolved calls, parentheses, unary -, and binary operators with
+ * (2026-12-12 differential probes 6-10): literals, identifiers with
+ * known declared types, member access on known tuple/component
+ * types, list/map indexing (reads yield element type, including
+ * nested chains; the compiler DOES judge mismatched index reads in
+ * decl/assign/call-arg positions), resolved calls, parentheses,
+ * unary - (string operand rejected), and binary operators with
  * LEFT-DRIVEN typing (numeric-left + string-right is a compiler
  * rejection; string-left concatenation coerces and is accepted).
- * Anything else yields type null ("unknown — do not judge").
+ * The only assignment leniency is numeric→string coercion, handled
+ * by callers via typesCompatible. Anything else yields type null
+ * ("unknown — do not judge").
  *
  * @param {readonly any[]} tokens syntax tokens of the whole file
  * @param {number} start first token index of the expression
@@ -507,6 +591,14 @@ export function inferExprType(tokens, start, end, env) {
       const signTok = tok;
       pos++;
       const operand = parsePrimary();
+      // Unary +/- on a string operand is a compiler rejection
+      // (Error_NonNumericForArithmetic, probe-verified 2026-12-12).
+      if (categoryOf(operand.type) === "string") {
+        issues.push({
+          token: operand.first ?? signTok,
+          message: `Type mismatch: unary '${signTok.text}' applied to a string operand.`,
+        });
+      }
       return { type: operand.type, first: signTok };
     }
     const first = tok;

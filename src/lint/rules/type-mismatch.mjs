@@ -25,11 +25,13 @@
 import {
   collectFunctionDeclared,
   collectMemberTypesFromTree,
+  findMatchingToken,
   importedScope,
   literalCompatible,
   literalKindAt,
   ownFlatSymbols,
   ownSymbols,
+  resolveTargetChain,
   signatureParamType,
   splitTopLevelParamsString,
   syntaxTokens,
@@ -111,29 +113,26 @@ export const typeMismatch = {
             }
             continue;
           }
-          // <name>[...].<field> = <literal>: element type, then field type.
-          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "[") {
-            let depth = 0;
-            let closeIdx = -1;
-            for (let j = globalIdx + 1; j < tokens.length; j++) {
-              if (tokens[j].text === "[") depth++;
-              else if (tokens[j].text === "]") {
-                depth--;
-                if (depth === 0) { closeIdx = j; break; }
+          // <name>([...]|.<field>)* = <literal>: resolve the full LHS
+          // chain to its final type (nested lists/maps, member after
+          // index, ...). A chain TERMINATING in a Map index stays
+          // silent: that verdict flipped across editorGen states
+          // (dropped probe, 2026-12-12); terminating in a List element
+          // or a member field is compiler-rejected in every probed
+          // shape, including through a Map intermediate.
+          if (tok.kind === "IDENTIFIER") {
+            const isChainStart = tokens[globalIdx + 1]?.text === "[" ||
+              (tokens[globalIdx + 1]?.text === "." && tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text !== "(");
+            if (isChainStart) {
+              const resolved = resolveTargetChain(tokens, globalIdx + 1, declared.get(tok.text) ?? null, scope.memberTypes);
+              if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+                reportLiteral(resolved.lastFieldToken ?? tok, resolved.type, resolved.nextIdx + 1);
               }
+              continue;
             }
-            if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "." &&
-                tokens[closeIdx + 2]?.kind === "IDENTIFIER" && tokens[closeIdx + 3]?.text === "=") {
-              const declaredType = declared.get(tok.text) ?? "";
-              const lm = /^List\s*<([\s\S]*)>$/.exec(declaredType.trim());
-              const elemType = lm ? splitTopLevelParamsString(lm[1])?.[0]?.trim() : null;
-              const base = elemType ? elemType.split("<")[0].split(".").at(-1)?.trim() : null;
-              const fieldType = base ? scope.memberTypes.get(base)?.get(tokens[closeIdx + 2].text) : undefined;
-              if (fieldType) reportLiteral(tokens[closeIdx + 2], fieldType, closeIdx + 4);
-            }
-            continue;
           }
-          // <call(...)>.<field> = <literal>: call return type, then field type.
+          // <call(...)>([...]|.<field>)* = <literal>: call return type,
+          // then the same chain resolution as above.
           {
             const qualifiedCall = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
               tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
@@ -142,56 +141,19 @@ export const typeMismatch = {
             if (qualifiedCall || bareCallStart) {
               const nameToken = qualifiedCall ? tokens[globalIdx + 2] : tok;
               const openIdx = qualifiedCall ? globalIdx + 3 : globalIdx + 1;
-              let depth = 0;
-              let closeIdx = -1;
-              for (let j = openIdx; j < tokens.length; j++) {
-                if (tokens[j].text === "(") depth++;
-                else if (tokens[j].text === ")") {
-                  depth--;
-                  if (depth === 0) { closeIdx = j; break; }
-                }
-              }
-              if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "." &&
-                  tokens[closeIdx + 2]?.kind === "IDENTIFIER" && tokens[closeIdx + 3]?.text === "=") {
+              const closeIdx = findMatchingToken(tokens, openIdx, "(", ")");
+              if (closeIdx > 0) {
                 const signatureObj = qualifiedCall
                   ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
                   : signaturesBare.get(tok.text);
-                const retBase = signatureObj?.returnType ? signatureObj.returnType.split("<")[0].split(".").at(-1)?.trim() : null;
-                const fieldType = retBase ? scope.memberTypes.get(retBase)?.get(tokens[closeIdx + 2].text) : undefined;
-                if (fieldType) reportLiteral(tokens[closeIdx + 2], fieldType, closeIdx + 4);
-              }
-            }
-          }
-          // <name>.<field> = <literal>
-          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
-              tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "=") {
-            const baseType = declared.get(tok.text);
-            const base = baseType ? baseType.split("<")[0].split(".").at(-1)?.trim() : null;
-            const fieldType = base ? scope.memberTypes.get(base)?.get(tokens[globalIdx + 2].text) : undefined;
-            if (fieldType) reportLiteral(tokens[globalIdx + 2], fieldType, globalIdx + 4);
-            continue;
-          }
-          // <name>[...] = <literal> against List<T>/Map<K,V> element types
-          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "[") {
-            const declaredType = declared.get(tok.text) ?? "";
-            const m = /^List\s*<([\s\S]*)>$/.exec(declaredType.trim());
-            if (m) {
-              let depth = 0;
-              let closeIdx = -1;
-              for (let j = globalIdx + 1; j < tokens.length; j++) {
-                if (tokens[j].text === "[") depth++;
-                else if (tokens[j].text === "]") {
-                  depth--;
-                  if (depth === 0) { closeIdx = j; break; }
+                const resolved = signatureObj?.returnType
+                  ? resolveTargetChain(tokens, closeIdx + 1, signatureObj.returnType, scope.memberTypes)
+                  : null;
+                if (resolved && tokens[resolved.nextIdx]?.text === "=" && resolved.lastKind !== "mapIndex") {
+                  reportLiteral(resolved.lastFieldToken ?? nameToken, resolved.type, resolved.nextIdx + 1);
                 }
               }
-              if (closeIdx > 0 && tokens[closeIdx + 1]?.text === "=") {
-                const parts = splitTopLevelParamsString(m[1]);
-                const elemType = parts?.[0]?.trim(); // List only: Map index assignment is compiler-lenient (probe 2026-12-12)
-                if (elemType) reportLiteral(tok, elemType, closeIdx + 2);
-              }
             }
-            continue;
           }
           // Literal call arguments vs resolved parameter types.
           const qualified = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&

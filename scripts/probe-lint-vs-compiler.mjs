@@ -39,9 +39,13 @@ if (!executable || !existsSync(executable)) {
   process.exit(0);
 }
 
-const CONTRACTS = `tuple ProbeData {
+const CONTRACTS = `tuple Inner {
+  Count int = 0
+}
+tuple ProbeData {
   Count int = 0
   Name string = ""
+  Inner Inner
 }
 `;
 const H = (body) => `import "Math.fcc" as Math\nimport "Contracts/ProbeTypes.fcc" as ProbeTypes\n\ngraph Probe {\n${body}\n}\n`;
@@ -50,6 +54,12 @@ const H = (body) => `import "Math.fcc" as Math\nimport "Contracts/ProbeTypes.fcc
 // in one editorGen state and rejected it in another, so it cannot serve
 // as stable differential evidence. The checker stays silent on Map
 // index assignment (List-only), which is safe under either verdict.
+// NOTE (2026-12-12 probes 7-9): two cases were evaluated and dropped
+// as unstable evidence — `Id<int>(1)` generic-call syntax and
+// `(1 + "s") * 2` parenthesized binary flipped accept/reject across
+// editorGen states (probe6 vs probe7). The checker stays silent on
+// both shapes. Nested/generic coverage below uses only verdicts that
+// were stable across repeated runs.
 const CASES = [
   {
     name: "assign-in-condition",
@@ -183,6 +193,155 @@ const CASES = [
     expectCompilerAccept: false,
     expectRule: "type-mismatch",
     expectSeverity: "error",
+  },
+  {
+    name: "nested-list-member-assign-lit",
+    source: H(`  func Run() {\n    var xs List<List<ProbeTypes.ProbeData>>\n    xs[0][1].Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "call-result-index-member-assign-lit",
+    source: H(`  func MakeList() List<ProbeTypes.ProbeData> {\n    var xs List<ProbeTypes.ProbeData>\n    return xs\n  }\n  func Run() {\n    MakeList()[0].Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "call-result-nested-member-assign-lit",
+    source: H(`  func Make() ProbeTypes.ProbeData {\n    var d ProbeTypes.ProbeData\n    return d\n  }\n  func Run() {\n    Make().Inner.Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "map-of-list-index-assign-lit",
+    source: H(`  func Run() {\n    var m Map<string, List<int>>\n    m["k"][0] = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "map-index-member-assign-lit",
+    source: H(`  func Run() {\n    var m Map<string, ProbeTypes.ProbeData>\n    m["k"].Count = "hello"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "index-read-decl-mismatch",
+    source: H(`  func Run() {\n    var xs List<string>\n    var n int = xs[0]\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "index-read-assign-mismatch",
+    source: H(`  func Run() {\n    var xs List<string>\n    var n int\n    n = xs[0]\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "member-read-call-arg",
+    source: H(`  func Run() {\n    var d ProbeTypes.ProbeData\n    Math.Abs(d.Name)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "plain-var-call-arg",
+    source: H(`  func Run() {\n    var s string = "x"\n    Math.Abs(s)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "index-read-call-arg",
+    source: H(`  func Run() {\n    var xs List<string>\n    Math.Abs(xs[0])\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "nested-list-index-read-arg",
+    source: H(`  func Run() {\n    var xs List<List<string>>\n    Math.Abs(xs[0][0])\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "binary-in-call-arg",
+    source: H(`  func Run() {\n    Math.Abs(1 + "s")\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "deep-binary-int-first",
+    source: H(`  func Run() {\n    var x int = 1 + 2 + "s"\n    Math.Abs(x)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "unary-minus-string",
+    source: H(`  func Run() {\n    var x = -"s"\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "plain-var-assign-lenient",
+    source: H(`  func Run() {\n    var n int = 3\n    var s string\n    s = n\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "member-read-assign-lenient",
+    source: H(`  func Run() {\n    var d ProbeTypes.ProbeData\n    var s string\n    s = d.Count\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "assign-from-call-lenient",
+    source: H(`  func MakeInt() int {\n    return 1\n  }\n  func Run() {\n    var s string = MakeInt()\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "member-assign-from-var-lenient",
+    source: H(`  func Run() {\n    var d ProbeTypes.ProbeData\n    var n int = 3\n    d.Name = n\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "index-elem-assign-from-var-lenient",
+    source: H(`  func Run() {\n    var xs List<string>\n    var n int = 3\n    xs[0] = n\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "deep-binary-string-first",
+    source: H(`  func Run() {\n    var s string = "x" + 1 + 2\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: true,
+    expectNoRule: "inferred-type-mismatch",
+  },
+  {
+    name: "reverse-var-assign",
+    source: H(`  func Run() {\n    var s string = "x"\n    var n int\n    n = s\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "reverse-var-decl",
+    source: H(`  func Run() {\n    var s string = "x"\n    var n int = s\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "reverse-member-assign",
+    source: H(`  func Run() {\n    var d ProbeTypes.ProbeData\n    var s string = "x"\n    d.Count = s\n    Math.Abs(1)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
+  },
+  {
+    name: "reverse-call-result-decl",
+    source: H(`  func MakeStr() string {\n    return "x"\n  }\n  func Run() {\n    var n int = MakeStr()\n    Math.Abs(n)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "inferred-type-mismatch",
   },
   {
     name: "clean-baseline",
