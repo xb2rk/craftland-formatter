@@ -197,5 +197,37 @@ export function lintSource(sourceText, options = {}, filePath) {
   const kind = filePath && filePath.endsWith(".fcc") ? "fcc" : "fcg";
   const parseResult = parseSource(sourceText, kind);
   const lintResult = lintDocument(parseResult, sourceText, options, filePath);
-  return { parseResult, lintResult };
+  // Surface parse/lex diagnostics as first-class lint diagnostics.
+  // lintDocument deliberately stays silent on unparseable input (rules
+  // must never run on a recovered fragment), but CLI/CI consumers of
+  // lintSource must not mistake "could not parse" for "clean": a broken
+  // file previously exited 0 with zero diagnostics. Parse diagnostics
+  // keep their original codes (missing-import, invalid-import, ...) as
+  // ruleIds so formatters/CI can gate on them precisely. The VS Code
+  // adapter merges parse diagnostics itself and calls lintDocument
+  // directly, so its output is unchanged (no double-reporting).
+  const parseDiagnostics = (parseResult.diagnostics ?? []).map((d) => ({
+    ruleId: d.code ?? "parse-error",
+    severity: "error",
+    message: d.message,
+    start: d.start ?? 0,
+    end: d.end ?? d.start ?? 0,
+    line: d.line ?? 1,
+    column: d.column ?? 0,
+    source: "parse",
+  }));
+  if (parseDiagnostics.length === 0) {
+    return { parseResult, lintResult };
+  }
+  const diagnostics = [...parseDiagnostics, ...lintResult.diagnostics].sort(
+    (a, b) => a.line - b.line || a.column - b.column || a.start - b.start,
+  );
+  return {
+    parseResult,
+    lintResult: {
+      diagnostics,
+      errorCount: lintResult.errorCount + parseDiagnostics.length,
+      warningCount: lintResult.warningCount,
+    },
+  };
 }

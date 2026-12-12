@@ -67,24 +67,29 @@ test("extractSymbols: parses Graph and members in .fcg", () => {
 });
 
 test("extractSymbols: parses Declarations, Enums, and Tuples in .fcc", () => {
-  assert.ok(fs.existsSync(customTuplePath), "CustomTuple.fcc must exist in Assets");
-  const tupleCode = fs.readFileSync(customTuplePath, "utf8");
+  // Self-contained fixtures. This test previously read live PVZ Assets files
+  // (Contracts/CustomTuple.fcc, CustomEnum.fcc) and broke when the project
+  // renamed its tuples (BigNumber no longer exists there). Hermetic source
+  // strings keep the extractor contract testable in any checkout/CI.
+  const tupleCode = `tuple BigNumber {
+  High int = 0
+  Low int = 0
+  Scale float = 1.0
+}
+`;
   const parsedTuple = parseSource(tupleCode, "fcc");
-  assert.ok(parsedTuple.tree, "CustomTuple.fcc must parse");
+  assert.ok(parsedTuple.tree, "tuple fixture must parse");
 
   const tupleSymbols = extractSymbols(parsedTuple.tree, "fcc");
-  assert.ok(tupleSymbols.length >= 10, "CustomTuple should have multiple declarations");
-
   const bigNumber = tupleSymbols.find((s) => s.name === "BigNumber");
   assert.ok(bigNumber, "BigNumber tuple must be extracted");
   assert.equal(bigNumber.kind, "Tuple");
   assert.equal(bigNumber.children?.length, 3, "BigNumber has 3 fields");
 
-  // Check CustomEnum.fcc
-  assert.ok(fs.existsSync(customEnumPath), "CustomEnum.fcc must exist");
-  const enumCode = fs.readFileSync(customEnumPath, "utf8");
+  const enumMembers = Array.from({ length: 105 }, (_, i) => `  M${i} = ${i}`).join("\n");
+  const enumCode = `enum ResultCode {\n${enumMembers}\n}\n`;
   const parsedEnum = parseSource(enumCode, "fcc");
-  assert.ok(parsedEnum.tree, "CustomEnum.fcc must parse");
+  assert.ok(parsedEnum.tree, "enum fixture must parse");
 
   const enumSymbols = extractSymbols(parsedEnum.tree, "fcc");
   const resultCode = enumSymbols.find((s) => s.name === "ResultCode");

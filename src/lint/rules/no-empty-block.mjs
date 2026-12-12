@@ -35,6 +35,7 @@ export const noEmptyBlock = {
   id: "no-empty-block",
   description: "Disallow empty control flow blocks without comments.",
   defaultSeverity: "off",
+  meta: { category: "style", tier: "C", officialOverlap: "possible" },
 
   create(context) {
     return {

@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "tool": "fc-format",
+  "generatedBy": "scripts/gen-lint-registry.mjs",
+  "note": "Code rules are owned by fc-format (JS). Data/project checks (localization, csv, metadata, asset_size, registration, git, compile) are owned by project-check v2 (Go) with their own code namespace; see ../../project-check-v2/docs/checks-and-codes.md. officialOverlap: whether the official ffugclanguage LSP servers may already report the same issue (editor dedupe policy input).",
+  "rules": [
+    {
+      "id": "no-assignment-in-condition",
+      "description": "Disallow assignment operators (=, :=) in condition expressions.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-duplicate-imports",
+      "description": "Disallow duplicate imports of the same module or conflicting aliases.",
+      "defaultSeverity": "error",
+      "category": "correctness",
+      "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-empty-block",
+      "description": "Disallow empty control flow blocks without comments.",
+      "defaultSeverity": "off",
+      "category": "style",
+      "tier": "C",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-self-assignment",
+      "description": "Disallow assignments where both sides are identical.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-self-compare",
+      "description": "Disallow comparisons where both sides are identical.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-unreachable-code",
+      "description": "Disallow unreachable code following return, break, or continue statements.",
+      "defaultSeverity": "warn",
+      "category": "correctness",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": false
+    },
+    {
+      "id": "no-unused-imports",
+      "description": "Disallow imports that are never used in the file.",
+      "defaultSeverity": "warn",
+      "category": "hygiene",
+      "tier": "B",
+      "officialOverlap": "possible",
+      "fixable": true
+    },
+    {
+      "id": "no-zero-step-for-loop",
+      "description": "Disallow numeric for loops with a step of 0 (causes infinite loop freeze).",
+      "defaultSeverity": "error",
+      "category": "correctness",
+      "tier": "A",
+      "officialOverlap": "possible",
+      "fixable": false
+    }
+  ]
+}

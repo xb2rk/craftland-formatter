@@ -1,0 +1,252 @@
+[
+  {
+    "file": "Assets/Scripts/Components/Server_SeedEntity.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomEvent' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Components/Server_SeedEntity.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'GardenGrowth' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Components/Server_SeedEntity.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ServerClock' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Components/Server_SeedEntity.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Time' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Core/FeatureFlags.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Database' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Core/PlayerLifecycle.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomEvent' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Core/RemoteConfig.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Database' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Data/BossData.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Math' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Data/SeedPoolData.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Data/SkillData.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Player/Client_PlayerRuntime.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomTuple' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Player/Server_PlayerLoadout.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Storage/Schema/StorageSchemaAnalytics.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'StorageConfig' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Storage/Schema/StorageSchemaContainers.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'StorageConfig' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Storage/Schema/StorageSchemaPlayer.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'DataUtil' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Storage/Schema/StorageSchemaPlayer.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'UpgradeData' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Chest/ChestQuery.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Map' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Chest/Client_BossChestVisual.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomTuple' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Chest/Server_ChestManager.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Telemetry' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Garden/Server_GardenGrowth.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'GardenWorld' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Garden/Server_GardenWorld.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ItemCatalog' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Inventory/ItemRegistry.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'GameConfig' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Inventory/ItemRegistry.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ItemCatalog' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Merge/Server_MergeManager.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Map' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Merge/Server_MergeManager.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'MergeTierData' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Merge/Server_MergeManager.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'MergeTierRules' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Plant/Server_PlantProgression.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ItemCatalog' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Plant/Server_PlantSkillRuntimeV3.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'PlayerRoster' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Shop/ShopQuery.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ConsumableData' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Shop/ShopQuery.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'InventoryManager' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Stats/EconomyStats.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomEnum' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Stats/EconomyStats.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomTuple' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Tutorial/Server_TutorialDirector.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Math' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/Tutorial/Server_TutorialDirector.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Time' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/ZenGarden/Server_ZenGardenActions.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/ZenGarden/Server_ZenGardenActions.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Math' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Systems/ZenGarden/Server_ZenGardenActions.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'SeedModel' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Triggers/Server_ChestTrigger.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomEvent' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/Triggers/Server_GiftTrigger.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomEvent' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UICollectionMeta.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'CustomTuple' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UICollectionMeta.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'List' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIMerge.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'DataParser' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIMerge.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'MergeTierData' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIMissionTracker.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'PopupService' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIPlantDetailBreakModal.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIPlantDetailLevelModal.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIPlantDetailSkills.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'List' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIReward.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UISeedShop.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'ShopSlotData' is declared but its symbols are never used in this file."
+  },
+  {
+    "file": "Assets/Scripts/UI/Server_UIUpgrades.fcg",
+    "ruleId": "no-unused-imports",
+    "message": "Import 'Convert' is declared but its symbols are never used in this file."
+  }
+]

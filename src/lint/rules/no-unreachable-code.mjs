@@ -30,7 +30,8 @@ function getFirstSyntaxToken(tokens, node) {
 export const noUnreachableCode = {
   id: "no-unreachable-code",
   description: "Disallow unreachable code following return, break, or continue statements.",
-  defaultSeverity: "error",
+  defaultSeverity: "warn",
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
 
   create(context) {
     return {

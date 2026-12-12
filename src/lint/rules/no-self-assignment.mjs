@@ -157,7 +157,8 @@ const EXCLUDED_KINDS = new Set([
 export const noSelfAssignment = {
   id: "no-self-assignment",
   description: "Disallow assignments where both sides are identical.",
-  defaultSeverity: "error",
+  defaultSeverity: "warn",
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
 
   create(context) {
     let excludedRanges = [];

@@ -12,6 +12,7 @@ export const noZeroStepForLoop = {
   id: "no-zero-step-for-loop",
   description: "Disallow numeric for loops with a step of 0 (causes infinite loop freeze).",
   defaultSeverity: "error",
+  meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
 
   create(context) {
     return {

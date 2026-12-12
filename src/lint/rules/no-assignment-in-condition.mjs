@@ -12,7 +12,13 @@
 export const noAssignmentInCondition = {
   id: "no-assignment-in-condition",
   description: "Disallow assignment operators (=, :=) in condition expressions.",
-  defaultSeverity: "error",
+  // Tier B heuristic (see registry): token-scan based, control-keyword
+  // detection is approximate for nested conditions, and an assignment
+  // in a condition can be intentional FC. Default warn, and NO autofix:
+  // rewriting '=' to '==' silently changes semantics when the
+  // assignment was deliberate (the previous fix here did exactly that).
+  defaultSeverity: "warn",
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
 
   create(context) {
     return {
@@ -57,13 +63,9 @@ export const noAssignmentInCondition = {
               ? "Unexpected ':=' definition in condition expression. Use comparison '==' instead."
               : "Unexpected assignment operator '=' in condition expression. Did you mean '=='?";
 
-            context.report({
-              token,
-              message,
-              fix: !isWalrus
-                ? { start: token.start, end: token.end, text: "==" }
-                : undefined,
-            });
+            // No autofix on purpose: '=' -> '==' is only correct when
+            // the assignment was a typo, which a token scan cannot prove.
+            context.report({ token, message });
           }
         }
       },

@@ -140,7 +140,8 @@ function collectRangesOfKind(node, targetKind, ranges = []) {
 export const noSelfCompare = {
   id: "no-self-compare",
   description: "Disallow comparisons where both sides are identical.",
-  defaultSeverity: "error",
+  defaultSeverity: "warn",
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
 
   create(context) {
     const typeArgumentRanges = collectRangesOfKind(context.tree, "TypeArguments");

@@ -18,16 +18,19 @@ graph TestGraph {
 }
 `;
   const { lintResult } = lintSource(badSource);
-  assert.equal(lintResult.errorCount, 2);
+  // Tier B heuristic: warn by default, and never autofix '=' -> '=='
+  // (an intentional assignment in a condition would change semantics).
+  assert.equal(lintResult.warningCount, 2);
   assert.equal(lintResult.diagnostics.length, 2);
 
   assert.equal(lintResult.diagnostics[0].ruleId, "no-assignment-in-condition");
-  assert.equal(lintResult.diagnostics[0].severity, "error");
+  assert.equal(lintResult.diagnostics[0].severity, "warn");
+  assert.equal(lintResult.diagnostics[0].fix, undefined);
   assert.match(lintResult.diagnostics[0].message, /Did you mean '=='/);
   assert.equal(lintResult.diagnostics[0].line, 6);
 
   assert.equal(lintResult.diagnostics[1].ruleId, "no-assignment-in-condition");
-  assert.equal(lintResult.diagnostics[1].severity, "error");
+  assert.equal(lintResult.diagnostics[1].severity, "warn");
   assert.match(lintResult.diagnostics[1].message, /Unexpected ':='/);
   assert.equal(lintResult.diagnostics[1].line, 9);
 });
@@ -72,12 +75,12 @@ graph TestGraph {
 }
 `;
   const { lintResult } = lintSource(badSource);
-  assert.equal(lintResult.errorCount, 3);
+  assert.equal(lintResult.warningCount, 3);
   assert.equal(lintResult.diagnostics.length, 3);
 
   for (const diag of lintResult.diagnostics) {
     assert.equal(diag.ruleId, "no-self-compare");
-    assert.equal(diag.severity, "error");
+    assert.equal(diag.severity, "warn");
     assert.match(diag.message, /to itself/);
   }
 
@@ -174,7 +177,7 @@ graph TestGraph {
 }
 `;
   const { lintResult } = lintSource(source);
-  assert.equal(lintResult.errorCount, 2);
+  assert.equal(lintResult.warningCount, 2);
   assert.equal(lintResult.diagnostics[0].ruleId, "no-unreachable-code");
   assert.equal(lintResult.diagnostics[0].line, 7);
   assert.match(lintResult.diagnostics[0].message, /after 'return'/);
@@ -267,7 +270,7 @@ graph TestGraph {
 }
 `;
   const { lintResult } = lintSource(badSource);
-  assert.equal(lintResult.errorCount, 2);
+  assert.equal(lintResult.warningCount, 2);
   assert.equal(lintResult.diagnostics.length, 2);
 
   assert.equal(lintResult.diagnostics[0].ruleId, "no-self-assignment");
@@ -275,6 +278,35 @@ graph TestGraph {
 
   assert.equal(lintResult.diagnostics[1].ruleId, "no-self-assignment");
   assert.match(lintResult.diagnostics[1].message, /Assigning 'hero\.health' to itself is redundant/);
+});
+
+test("lint: parse diagnostics surface as errors through lintSource (CI must not pass broken syntax)", () => {
+  // Graph file without any import: parser rejects (missing-import).
+  // lintDocument alone would stay silent; lintSource must surface it.
+  const broken = `graph TestGraph {
+  func Check() {
+  }
+}
+`;
+  const { lintResult } = lintSource(broken);
+  assert.ok(lintResult.errorCount >= 1, "parse failures must count as errors");
+  const parseDiag = lintResult.diagnostics.find((d) => d.source === "parse");
+  assert.ok(parseDiag, "expected a diagnostic with source=parse");
+  assert.equal(parseDiag.severity, "error");
+  assert.match(parseDiag.ruleId, /missing-import|parse/);
+});
+
+test("lint: clean source has no parse diagnostics", () => {
+  const source = `import "Math.fcc" as Math
+
+graph TestGraph {
+  func Check(x int) {
+    Math.Abs(x)
+  }
+}
+`;
+  const { lintResult } = lintSource(source);
+  assert.equal(lintResult.diagnostics.filter((d) => d.source === "parse").length, 0);
 });
 
 

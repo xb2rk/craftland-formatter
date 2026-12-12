@@ -88,6 +88,7 @@ export const noUnusedImports = {
   id: "no-unused-imports",
   description: "Disallow imports that are never used in the file.",
   defaultSeverity: "warn",
+  meta: { category: "hygiene", tier: "B", officialOverlap: "possible" },
 
   create(context) {
     /** @type {Array<{ node: import("../../types/ast.js").SyntaxNode, token: import("../../types/ast.js").Token, rawPath: string }>} */

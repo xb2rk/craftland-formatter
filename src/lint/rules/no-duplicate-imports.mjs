@@ -58,6 +58,7 @@ export const noDuplicateImports = {
   id: "no-duplicate-imports",
   description: "Disallow duplicate imports of the same module or conflicting aliases.",
   defaultSeverity: "error",
+  meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
 
   create(context) {
     /** @type {Map<string, import("../../types/ast.js").Token>} */

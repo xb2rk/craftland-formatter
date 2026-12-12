@@ -8,9 +8,11 @@
  */
 
 import * as fs from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { discoverFiles } from "../src/cli.mjs";
 import { lintSource } from "../src/lint/engine.mjs";
+import { loadLintConfig, loadLintConfigFile } from "../src/lint/config.mjs";
+import { applyBaseline, entriesFromResults } from "../src/lint/baseline.mjs";
 
 function printHelp() {
   console.log(`
@@ -19,8 +21,15 @@ Usage: fclint [options] <file|dir...>
 Options:
   --format <stylish|json>   Output format (default: stylish)
   --max-warnings <number>   Number of warnings to trigger non-zero exit code (default: unlimited)
+  --config <path>           Lint config (.fclint.json); default: discover upward from first path
+  --baseline <path>         Suppress diagnostics recorded in a baseline file (see --baseline-update)
+  --baseline-update <path>  (Re)write baseline from current diagnostics, then lint against it
   --help                    Show this help message
   --version                 Show version
+
+Exit codes: 0 = clean (errors=0 and warnings within limit), 1 = lint errors
+or warning limit exceeded, 2 = usage/config/tool errors. Parse errors are
+reported as error diagnostics and fail the run.
 `);
 }
 
@@ -40,6 +49,9 @@ async function main() {
 
   let format = "stylish";
   let maxWarnings = -1;
+  let configPath = null;
+  let baselinePath = null;
+  let baselineUpdatePath = null;
   const paths = [];
 
   for (let i = 0; i < args.length; i++) {
@@ -52,6 +64,18 @@ async function main() {
       maxWarnings = parseInt(args[++i], 10);
     } else if (arg.startsWith("--max-warnings=")) {
       maxWarnings = parseInt(arg.slice("--max-warnings=".length), 10);
+    } else if (arg === "--config") {
+      configPath = args[++i];
+    } else if (arg.startsWith("--config=")) {
+      configPath = arg.slice("--config=".length);
+    } else if (arg === "--baseline") {
+      baselinePath = args[++i];
+    } else if (arg.startsWith("--baseline=")) {
+      baselinePath = arg.slice("--baseline=".length);
+    } else if (arg === "--baseline-update") {
+      baselineUpdatePath = args[++i];
+    } else if (arg.startsWith("--baseline-update=")) {
+      baselineUpdatePath = arg.slice("--baseline-update=".length);
     } else if (!arg.startsWith("--")) {
       paths.push(arg);
     } else {
@@ -78,6 +102,20 @@ async function main() {
     process.exit(0);
   }
 
+  // Lint config: explicit --config wins; otherwise discover `.fclint.json`
+  // upward from the first target path. Config errors are exit-2 (tooling)
+  // failures, never silent defaults — a typo'd rule must not pass CI.
+  let lintConfig;
+  try {
+    lintConfig = configPath
+      ? loadLintConfigFile(resolve(configPath))
+      : loadLintConfig(paths[0]);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+  const lintOptions = { rules: lintConfig.rules };
+
   const results = [];
   let totalErrors = 0;
   let totalWarnings = 0;
@@ -85,7 +123,7 @@ async function main() {
   for (const file of files) {
     try {
       const source = fs.readFileSync(file, "utf8");
-      const { lintResult } = lintSource(source, {}, file);
+      const { lintResult } = lintSource(source, lintOptions, file);
 
       if (lintResult.diagnostics.length > 0) {
         results.push({
@@ -100,6 +138,41 @@ async function main() {
     } catch (err) {
       console.error(`Error reading ${file}: ${err.message}`);
       process.exit(2);
+    }
+  }
+
+  // Baseline: --baseline-update (re)records the current diagnostics and
+  // then applies them, so the run exits clean; --baseline only applies.
+  // Paths are stored relative to the invocation cwd (run from repo root).
+  let suppressed = 0;
+  if (baselineUpdatePath || baselinePath) {
+    let entries;
+    if (baselineUpdatePath) {
+      entries = entriesFromResults(results);
+      const outFile = resolve(baselineUpdatePath);
+      fs.mkdirSync(dirname(outFile), { recursive: true });
+      fs.writeFileSync(outFile, JSON.stringify(entries, null, 2) + "\n", "utf8");
+      console.error(`Baseline written: ${entries.length} entr${entries.length === 1 ? "y" : "ies"} -> ${baselineUpdatePath}`);
+    } else {
+      try {
+        entries = JSON.parse(fs.readFileSync(resolve(baselinePath), "utf8"));
+      } catch (err) {
+        console.error(`Cannot read baseline ${baselinePath}: ${err.message}`);
+        process.exit(2);
+      }
+    }
+    const applied = applyBaseline(results, entries);
+    suppressed = applied.suppressed;
+    results.length = 0;
+    results.push(...applied.results);
+    totalErrors = 0;
+    totalWarnings = 0;
+    for (const r of results) {
+      totalErrors += r.errorCount;
+      totalWarnings += r.warningCount;
+    }
+    if (suppressed > 0) {
+      console.error(`Baseline suppressed ${suppressed} diagnostic(s).`);
     }
   }
 
