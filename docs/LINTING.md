@@ -92,23 +92,43 @@ Job mẫu: `.github/workflows/project-check.yml`, job `fc-lint`.
 
 ## Checker ngữ nghĩa (probe-verified)
 
-Sáu luật checker trong `src/lint/rules/` (`duplicate-definition`,
+Các luật checker trong `src/lint/rules/` (`duplicate-definition`,
 `unresolved-identifier`, `unknown-type`, `missing-return`,
-`type-mismatch`, `call-arity`) được xây trên `src/lint/scope.mjs`
-(indexer + extractor dùng chung). Độ tin cậy của chúng không suy ra
-từ cảm tính: `scripts/probe-lint-vs-compiler.mjs` chạy cùng một nguồn
-qua checker và compiler thật rồi đối chiếu verdict (12/12 PASS tại
-thời điểm viết). Chạy lại sau mỗi thay đổi luật:
+`type-mismatch`, `call-arity`, `inferred-type-mismatch`) được xây
+trên `src/lint/scope.mjs` (indexer + extractor dùng chung). Độ tin
+cậy của chúng không suy ra từ cảm tính:
+`scripts/probe-lint-vs-compiler.mjs` chạy cùng một nguồn qua checker
+và compiler thật rồi đối chiếu verdict (45/45 PASS tại thời điểm
+viết, gồm cả leniency cases). Chạy lại sau mỗi thay đổi luật:
 
 ```pwsh
 node scripts/probe-lint-vs-compiler.mjs   # SKIP sạch khi không có Studio
 ```
 
+### Ranh giới coverage đã tuyên bố (ngoài phạm vi này = ngoài claim)
+
+Checker là evaluator trên token span, có chủ đích chỉ phán xét
+các dạng đã qua differential probe với compiler thật. Các dạng
+sau **nằm ngoài coverage đã tuyên bố** — checker im lặng, và đó
+là hành vi đúng cho tới khi có probe ổn định chứng minh ngược lại:
+
+- **Generic-call syntax** (`Id<int>(1)`): verdict của compiler
+  lật giữa accept/reject theo trạng thái `editorGen` (probe6 vs
+  probe7) — không đủ ổn định làm bằng chứng Tier A/B.
+- **Gán kết thúc bằng Map index** (`m["k"] = ...`): cùng lý do;
+  checker vẫn resolve qua Map khi đích cuối là member/List
+  element (đã probe ổn định).
+- **Kiểu trả về của `return`**: compiler chấp nhận mọi kiểu trả
+  về — checker không phán xét.
+- **Ép kiểu số→chuỗi** là leniency duy nhất của compiler trong
+  gán/đối số; chiều ngược luôn bị từ chối và được checker bắt.
+
 Giới hạn đã biết của checker hiện tại (đừng tin quá phạm vi này):
 
 - Biểu thức là token span, chưa phải AST có thứ tự ưu tiên — type
-  check hiện chỉ phủ khai báo biến + gán literal cho kiểu scalar;
-  arity chỉ khi chữ ký resolve được tự tin.
+  check phủ khai báo/gán/đối số cho các dạng đã probe (literal,
+  biến, member/index chain, call, binary/unary); arity chỉ khi
+  chữ ký resolve được tự tin.
 - Resolver là bản nhẹ theo import tường minh; tên nền tảng
   (StdLibrary defines như `UUID`) được nạp qua tập nền tảng đã sinh
   (`src/lint/foundational-types.mjs`, tái sinh bằng
