@@ -7,42 +7,125 @@
  * foundational. The compiler rejects such code
  * (Error_IdentifierUndefined / Error_IdentifierUndefinedInDomain).
  *
- * Lite scope (Tier B): locals are a file-wide union (no per-function
- * scope precision), lowercase bare identifiers are not checked, and
- * member chains beyond the root are not resolved. When any import of
- * the file cannot be resolved through the indexer the rule stays
- * silent instead of flooding false positives.
+ * Scoped resolution (Tier B): parameters are scoped to their function,
+ * `var` declarations to their enclosing block (visible only after the
+ * declaration), for-variables to their loop. Lowercase names are only
+ * flagged when the name IS declared somewhere in the file but not
+ * visible at the use site (scope leak / use-before-declaration class,
+ * probe-verified against the compiler); wholly unknown lowercase
+ * names are not flagged in this pass. When any import of the file
+ * cannot be resolved through the indexer the rule stays silent
+ * instead of flooding false positives.
  */
 
 import { importedScope, ownFlatSymbols, parseSignatureParams, syntaxTokens, tokensInRange } from "../scope.mjs";
 
 /**
- * Collect every locally declared name in the file (parameters, `var`
- * declarations, for-loop variables) as a flat union. This is a lite
- * scope approximation: a name declared anywhere counts as known
- * everywhere in the file, which can only under-report (Tier B).
+ * Build lexical scopes for the file: one per function/lambda (its
+ * parameters, spanning the whole function node) and one per code block
+ * (the `var` declarations directly inside it, visible only after their
+ * declaration offset). For-loop variables get a scope spanning the
+ * whole ControlFlow node. The compiler is block-scoped
+ * (probe-verified: using a var after its enclosing block fails with
+ * Error_IdentifierUndefined), so visibility is containment + order.
  *
  * @param {import("../../types/lint.js").LintContext} context
  * @param {readonly any[]} tokens syntax tokens
- * @returns {Set<string>}
+ * @returns {{ scopes: Array<{ start: number, end: number, names: Map<string, number> }>, allLocalNames: Set<string> }}
  */
-function collectLocalNames(context, tokens) {
-  const locals = new Set();
+function buildScopes(context, tokens) {
+  /** @type {Array<{ start: number, end: number, names: Map<string, number> }>} */
+  const scopes = [];
+  const allLocalNames = new Set();
+  /** Token offsets that ARE declaration names (params, vars, for-vars). */
+  const declTokenStarts = new Set();
+  if (!context.tree) return { scopes, allLocalNames, declTokenStarts };
+
+  const codeBlocks = [];
   const visit = (node) => {
-    if (node.kind === "Signature") {
+    if (node.kind === "FunctionTypeSignature") {
+      // Parameter names inside a function-TYPE declaration (e.g. a
+      // Map<int, func(...) bool> field) are declarations, not uses.
       for (const p of parseSignatureParams(tokensInRange(tokens, node.start, node.end))) {
-        locals.add(p.name);
+        declTokenStarts.add(p.nameToken.start);
+      }
+    }
+    if (node.kind === "Function" || node.kind === "EventListener" || node.kind === "FunctionExpression") {
+      const names = new Map();
+      const signature = (node.children ?? []).find((c) => c.kind === "Signature");
+      if (signature) {
+        for (const p of parseSignatureParams(tokensInRange(tokens, signature.start, signature.end))) {
+          names.set(p.name, p.nameToken.start);
+          allLocalNames.add(p.name);
+          declTokenStarts.add(p.nameToken.start);
+        }
+      }
+      scopes.push({ start: node.start, end: node.end, names });
+    }
+    if (node.kind === "CodeBlock") codeBlocks.push(node);
+    if (node.kind === "ControlFlow") {
+      const first = tokensInRange(tokens, node.start, node.end)[0];
+      if (first?.text === "for") {
+        const forIdx = tokens.indexOf(first);
+        // Loop variables: `for k, v in xs` declares both k and v;
+        // numeric `for i = 0, ...` declares the single name before '='.
+        const names = new Map();
+        for (let j = forIdx + 1; j < tokens.length; j++) {
+          const tok = tokens[j];
+          if (tok.text === "in" || tok.text === "=" || tok.text === "(") break;
+          if (tok.kind === "IDENTIFIER") {
+            names.set(tok.text, tok.start);
+            allLocalNames.add(tok.text);
+            declTokenStarts.add(tok.start);
+          }
+        }
+        if (names.size > 0) scopes.push({ start: node.start, end: node.end, names });
       }
     }
     for (const child of node.children ?? []) visit(child);
   };
-  if (context.tree) visit(context.tree);
+  visit(context.tree);
+
+  // Direct `var` declarations per block: a var token belongs to the
+  // innermost CodeBlock containing it.
   for (let i = 0; i + 1 < tokens.length; i++) {
-    if ((tokens[i].text === "var" || tokens[i].text === "for") && tokens[i + 1].kind === "IDENTIFIER") {
-      locals.add(tokens[i + 1].text);
+    if (tokens[i].text !== "var" || tokens[i + 1].kind !== "IDENTIFIER") continue;
+    const declTok = tokens[i + 1];
+    let innermost = null;
+    for (const block of codeBlocks) {
+      if (declTok.start >= block.start && declTok.end <= block.end) {
+        if (!innermost || block.end - block.start < innermost.end - innermost.start) innermost = block;
+      }
+    }
+    allLocalNames.add(declTok.text);
+    declTokenStarts.add(declTok.start);
+    if (innermost) {
+      let scope = scopes.find((s) => s.start === innermost.start && s.end === innermost.end);
+      if (!scope) {
+        scope = { start: innermost.start, end: innermost.end, names: new Map() };
+        scopes.push(scope);
+      }
+      if (!scope.names.has(declTok.text)) scope.names.set(declTok.text, declTok.start);
     }
   }
-  return locals;
+  return { scopes, allLocalNames, declTokenStarts };
+}
+
+/**
+ * Whether `name` is visible at `offset` through any enclosing scope
+ * (declared before the use for block vars; parameters always visible).
+ *
+ * @param {ReturnType<typeof buildScopes>["scopes"]} scopes
+ * @param {string} name
+ * @param {number} offset
+ */
+function isVisible(scopes, name, offset) {
+  for (const scope of scopes) {
+    if (offset < scope.start || offset >= scope.end) continue;
+    const declAt = scope.names.get(name);
+    if (declAt !== undefined && declAt < offset) return true;
+  }
+  return false;
 }
 
 const KEYWORDS = new Set([
@@ -87,20 +170,46 @@ export const unresolvedIdentifier = {
           });
         }
 
-        // Bare Capitalized identifiers (value/type/function positions):
-        // only when foundational libraries resolved, so engine globals
-        // are known and headless CI stays silent instead of flooding.
+        // Bare identifiers: only when foundational libraries resolved,
+        // so engine globals are known and headless CI stays silent
+        // instead of flooding. Capitalized names must resolve through
+        // file scope or an enclosing lexical scope; lowercase names
+        // are flagged only when the name is declared somewhere in the
+        // file but is not visible at this use site (scope leak).
         if (!scope.foundationalResolved) return;
-        const locals = collectLocalNames(context, tokens);
+        const { scopes, allLocalNames, declTokenStarts } = buildScopes(context, tokens);
+        // Type-position tokens (parameter types, var-declared types) are
+        // not value identifiers — never flag them in the bare branch.
+        const typeTokenStarts = new Set();
+        const collectTypeTokens = (node) => {
+          if (node.kind === "Signature") {
+            for (const p of parseSignatureParams(tokensInRange(tokens, node.start, node.end))) {
+              typeTokenStarts.add(p.typeToken.start);
+            }
+          }
+          for (const child of node.children ?? []) collectTypeTokens(child);
+        };
+        if (context.tree) collectTypeTokens(context.tree);
+        for (let i = 0; i + 2 < tokens.length; i++) {
+          if (tokens[i].text === "var" && tokens[i + 2]?.kind === "IDENTIFIER") {
+            typeTokenStarts.add(tokens[i + 2].start);
+          }
+        }
         for (let i = 0; i < tokens.length; i++) {
           const tok = tokens[i];
           if (tok.kind !== "IDENTIFIER") continue;
-          if (!/^[A-Z]/.test(tok.text) || KEYWORDS.has(tok.text)) continue;
+          if (tok.text === "_") continue; // discard pattern, not a variable
+          if (KEYWORDS.has(tok.text)) continue;
           const prev = tokens[i - 1];
+          if (declTokenStarts.has(tok.start)) continue; // this token IS the declaration
+          if (typeTokenStarts.has(tok.start)) continue; // type position, checked by unknown-type
           if (prev?.text === ".") continue; // member segment, handled above
           if (tokens[i + 1]?.text === ".") continue; // qualified root, handled above
-          if (prev?.text === "func" || prev?.text === "event" || prev?.text === "var") continue; // declaration name
-          if (knownRoots.has(tok.text) || locals.has(tok.text) || scope.typeNames.has(tok.text)) continue;
+          if (prev?.text === "func" || prev?.text === "event" || prev?.text === "var" || prev?.text === "for") continue; // declaration name
+          if (knownRoots.has(tok.text) || scope.typeNames.has(tok.text)) continue;
+          if (isVisible(scopes, tok.text, tok.start)) continue;
+          const capitalized = /^[A-Z]/.test(tok.text);
+          if (!capitalized && !allLocalNames.has(tok.text)) continue; // unknown lowercase: out of lite scope
           context.report({
             token: tok,
             message: `Unresolved identifier '${tok.text}'.`,

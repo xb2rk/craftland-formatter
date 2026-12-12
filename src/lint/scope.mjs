@@ -257,16 +257,9 @@ export function countSignatureParams(params) {
  * @returns {{ required: number, total: number } | null}
  */
 export function signatureParamRange(params) {
-  if (!params || !params.trim()) return { required: 0, total: 0 };
-  const split = [""];
-  let depth = 0;
-  for (const ch of params) {
-    if (ch === "<" || ch === "(" || ch === "[" || ch === "{") depth++;
-    else if (ch === ">" || ch === ")" || ch === "]" || ch === "}") depth--;
-    if (ch === "," && depth === 0) split.push("");
-    else split[split.length - 1] += ch;
-  }
-  if (depth !== 0) return null;
+  const split = splitTopLevelParamsString(params);
+  if (split === null) return null;
+  if (split.length === 1 && split[0].trim() === "") return { required: 0, total: 0 };
   let required = 0;
   for (const part of split) {
     let d = 0;
@@ -282,6 +275,45 @@ export function signatureParamRange(params) {
     if (!hasDefault) required++;
   }
   return { required, total: split.length };
+}
+
+/**
+ * Split a signature params string on top-level commas.
+ * Returns null when brackets are unbalanced.
+ *
+ * @param {string} params
+ * @returns {string[] | null}
+ */
+export function splitTopLevelParamsString(params) {
+  const split = [""];
+  let depth = 0;
+  for (const ch of params ?? "") {
+    if (ch === "<" || ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ">" || ch === ")" || ch === "]" || ch === "}") depth--;
+    if (ch === "," && depth === 0) split.push("");
+    else split[split.length - 1] += ch;
+  }
+  if (depth !== 0) return null;
+  return split;
+}
+
+/**
+ * Declared type name of one signature parameter part
+ * ("hp int" -> "int", "out var value int" -> "int",
+ *  "items List<int>" -> "List"). Null when no recognizable type token.
+ *
+ * @param {string} part
+ * @returns {string | null}
+ */
+export function signatureParamType(part) {
+  const words = part.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return null;
+  // Type is the first token after the name; extras (default value) follow.
+  let type = words[1];
+  if (words[0] === "out") type = words[1] === "var" ? words[3] : words[2];
+  if (!type) return null;
+  const genericBase = type.split("<")[0];
+  return genericBase || null;
 }
 
 /**

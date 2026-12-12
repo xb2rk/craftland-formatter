@@ -16,7 +16,7 @@
  * no "...") are compared, everything else is skipped silently.
  */
 
-import { importedScope, ownFlatSymbols, signatureParamRange, syntaxTokens } from "../scope.mjs";
+import { importedScope, literalCompatible, literalKindAt, ownFlatSymbols, signatureParamRange, signatureParamType, splitTopLevelParamsString, syntaxTokens } from "../scope.mjs";
 
 const NON_CALL_HEADS = new Set([
   "if", "while", "for", "return", "func", "event", "var", "switch",
@@ -28,11 +28,13 @@ const NON_CALL_HEADS = new Set([
  * @param {number} i index of "("
  * @returns {number} argument count, or -1 when unbalanced
  */
-function countCallArgs(tokens, i) {
+function scanCallArgs(tokens, i) {
   let depth = 0;
   let angleDepth = 0;
   let commas = 0;
   let sawToken = false;
+  let expectingArg = false;
+  const starts = [];
   for (let j = i; j < tokens.length; j++) {
     const text = tokens[j].text;
     const prev = tokens[j - 1];
@@ -41,22 +43,31 @@ function countCallArgs(tokens, i) {
     // list, so comparison `a < b` (spaced) never inflates the count.
     if (text === "<" && prev && prev.end === tokens[j].start) angleDepth++;
     else if (text === ">" && angleDepth > 0 && prev && prev.end === tokens[j].start) angleDepth--;
-    if (text === "(" || text === "[" || text === "{") depth++;
-    else if (text === ")" || text === "]" || text === "}") {
+    if (text === "(" || text === "[" || text === "{") {
+      depth++;
+      if (j === i) expectingArg = true;
+    } else if (text === ")" || text === "]" || text === "}") {
       depth--;
       if (depth === 0) {
-        if (!sawToken) return 0;
+        if (!sawToken) return { count: 0, starts };
         // Trailing comma (`f(a, b,)`) is legal FC: it does not start
-        // another argument.
-        return prev && prev.text === "," ? commas : commas + 1;
+        // another argument, so starts.length already equals the count.
+        return { count: starts.length, starts };
       }
-      if (depth < 0) return -1;
+      if (depth < 0) return { count: -1, starts };
     } else if (text === "," && depth === 1 && angleDepth === 0) {
       commas++;
+      expectingArg = true;
     }
-    if (j > i && depth >= 1) sawToken = true;
+    if (j > i && depth >= 1) {
+      if (expectingArg && text !== ",") {
+        starts.push(j);
+        expectingArg = false;
+      }
+      sawToken = true;
+    }
   }
-  return -1;
+  return { count: -1, starts };
 }
 
 /** @type {import("../../types/lint.js").LintRule} */
@@ -90,15 +101,41 @@ export const callArity = {
           if (!paramsString || paramsString.includes("...")) return;
           const range = signatureParamRange(paramsString);
           if (!range) return;
-          const actual = countCallArgs(tokens, openParenGlobalIdx);
-          if (actual < 0 || (actual >= range.required && actual <= range.total)) return;
-          const expects = range.required === range.total
-            ? `expects ${range.total} argument(s)`
-            : `expects ${range.required}..${range.total} argument(s)`;
-          context.report({
-            token: nameToken,
-            message: `Call to '${nameToken.text}' ${expects}, got ${actual}.`,
-          });
+          const scanned = scanCallArgs(tokens, openParenGlobalIdx);
+          const actual = scanned.count;
+          if (actual < 0) return;
+          if (actual < range.required || actual > range.total) {
+            const expects = range.required === range.total
+              ? `expects ${range.total} argument(s)`
+              : `expects ${range.required}..${range.total} argument(s)`;
+            context.report({
+              token: nameToken,
+              message: `Call to '${nameToken.text}' ${expects}, got ${actual}.`,
+            });
+            return;
+          }
+          // Literal argument vs declared parameter type (compiler
+          // Error_AssignmentTypeNotMatch parity, probe-verified).
+          // Only scalar/Number parameters are judged; `Number` is the
+          // engine numeric pseudo-type accepting int and float.
+          const parts = splitTopLevelParamsString(paramsString) ?? [];
+          for (let pos = 0; pos < scanned.starts.length && pos < parts.length; pos++) {
+            const paramType = signatureParamType(parts[pos]);
+            if (!paramType) continue;
+            const kind = literalKindAt(tokens, scanned.starts[pos]);
+            if (!kind) continue;
+            const ok = paramType === "Number"
+              ? kind === "int" || kind === "float"
+              : literalCompatible(paramType, kind);
+            if (!ok) {
+              const startTok = tokens[scanned.starts[pos]];
+              const valueTok = startTok.text === "-" || startTok.text === "+" ? tokens[scanned.starts[pos] + 1] : startTok;
+              context.report({
+                token: valueTok ?? nameToken,
+                message: `Argument ${pos + 1} to '${nameToken.text}' expects ${paramType}, actual ${kind}.`,
+              });
+            }
+          }
         };
 
         for (let i = 0; i < tokens.length; i++) {

@@ -29,15 +29,15 @@ graph TestGraph {
   // The lint rule remains as a second net for tolerant parses (editor
   // indexing path): Tier B warn, and never autofix '=' -> '==' (an
   // intentional assignment would change semantics). The tolerant tree
-  // stops at the first assignment (parser fail-fast), so the if-case
-  // flags here; the walrus case is covered separately below.
+  // retains both statements, so the rule flags both forms here even
+  // though strict parse already rejects the file above.
   const tolerant = lintDocument(parseTolerantSource(badSource, "fcg"), badSource, {}, "Fixture.fcg");
-  assert.equal(tolerant.warningCount, 1);
-  assert.equal(tolerant.diagnostics[0].ruleId, "no-assignment-in-condition");
-  assert.equal(tolerant.diagnostics[0].severity, "warn");
-  assert.equal(tolerant.diagnostics[0].fix, undefined);
-  assert.match(tolerant.diagnostics[0].message, /Did you mean '=='/);
-  assert.equal(tolerant.diagnostics[0].line, 6);
+  const assignmentHits = tolerant.diagnostics.filter((d) => d.ruleId === "no-assignment-in-condition");
+  assert.equal(assignmentHits.length, 1);
+  assert.equal(assignmentHits[0].severity, "warn");
+  assert.equal(assignmentHits[0].fix, undefined);
+  assert.match(assignmentHits[0].message, /Did you mean '=='/);
+  assert.equal(assignmentHits[0].line, 6);
 
   const walrusOnly = `import "Math.fcc" as Math
 

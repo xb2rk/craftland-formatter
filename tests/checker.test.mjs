@@ -109,6 +109,34 @@ test("checker: type-mismatch tracks inferred vars and return literals", () => {
   assert.equal(byRule(lintSource(goodReturn, {}, "Fixture.fcg").lintResult, "type-mismatch").length, 0);
 });
 
+test("checker: type-mismatch binary literal operands and call argument literals", () => {
+  const binary = H(`  func Run() {\n    var x = 1 + "s"\n    Math.Abs(x)\n  }`);
+  const binaryHits = byRule(lintSource(binary, {}, "Fixture.fcg").lintResult, "type-mismatch");
+  assert.equal(binaryHits.length, 1);
+  assert.match(binaryHits[0].message, /operator '\+'/);
+
+  const concat = H(`  func Run() {\n    var x = "a" + "b"\n    Math.Abs(1)\n  }`);
+  assert.equal(byRule(lintSource(concat, {}, "Fixture.fcg").lintResult, "type-mismatch").length, 0);
+
+  const argMismatch = H(`  func Run() {\n    Math.Abs("hello")\n  }`);
+  const argHits = byRule(lintSource(argMismatch, {}, "Fixture.fcg").lintResult, "call-arity");
+  for (const hit of argHits) {
+    assert.match(hit.message, /Argument 1.*expects/);
+  }
+});
+
+test("checker: block-scope leak and param shadowing", () => {
+  const leak = H(`  func Run() int {\n    if true {\n      var y = 42\n    }\n    return y\n  }`);
+  const leakHits = byRule(lintSource(leak, {}, "Fixture.fcg").lintResult, "unresolved-identifier");
+  assert.equal(leakHits.length, 1);
+  assert.match(leakHits[0].message, /'y'/);
+
+  const shadow = H(`  func Run(x int) int {\n    var x int = 2\n    return x\n  }`);
+  const shadowHits = byRule(lintSource(shadow, {}, "Fixture.fcg").lintResult, "duplicate-definition");
+  assert.equal(shadowHits.length, 1);
+  assert.match(shadowHits[0].message, /'x'/);
+});
+
 test("checker: call-arity flags wrong argument counts against resolved signatures", () => {
   const bad = H(`  func Run() {\n    Math.Abs(1, 2, 3)\n  }`);
   // Math.fcc resolution depends on the host Studio install (indexer

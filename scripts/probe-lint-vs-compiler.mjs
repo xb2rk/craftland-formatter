@@ -129,6 +129,33 @@ const CASES = [
     expectSeverity: "error",
   },
   {
+    name: "call-arg-literal-mismatch",
+    source: H(`  func Run() {\n    Math.Abs("hello")\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "call-arity",
+    expectSeverity: "error",
+  },
+  {
+    name: "binary-literal-mismatch",
+    source: H(`  func Run() {\n    var x = 1 + "s"\n    Math.Abs(x)\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "type-mismatch",
+    expectSeverity: "error",
+  },
+  {
+    name: "block-scope-leak",
+    source: H(`  func Run() int {\n    if true {\n      var y = 42\n    }\n    return y\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "unresolved-identifier",
+  },
+  {
+    name: "param-shadow-var",
+    source: H(`  func Run(x int) int {\n    var x int = 2\n    return x\n  }`),
+    expectCompilerAccept: false,
+    expectRule: "duplicate-definition",
+    expectSeverity: "error",
+  },
+  {
     name: "clean-baseline",
     source: H(`  func Run(x int) int {\n    var y = Math.Abs(x)\n    if (y > 0) {\n      return y\n    }\n    return 0\n  }`),
     expectCompilerAccept: true,
