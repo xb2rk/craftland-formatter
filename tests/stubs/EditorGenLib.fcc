@@ -1,0 +1,5 @@
+// Hermetic stand-in for the generated EditorGenLib, used by checker
+// tests so foundational scope resolves without a Studio install.
+tuple EditorGenStub {
+  Value int = 0
+}

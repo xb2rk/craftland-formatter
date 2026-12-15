@@ -6,11 +6,25 @@ import test from "node:test";
 import { lexWithOracle, parseWithOracle } from "../src/grammar/extension-oracle.mjs";
 import { lexSource } from "../src/syntax/lexer.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
-import { targetCorpus } from "./corpus.mjs";
+import { hasExtensionOracle, targetCorpus } from "./corpus.mjs";
 
 const corpus = targetCorpus();
 
-test("lossless lexer matches syntax token boundaries on the target corpus", () => {
+/**
+ * Oracle-backed cases skip (rather than fail) on machines without the
+ * pinned Craftland extension bundle, e.g. headless CI. Pure-parser
+ * cases below still run everywhere.
+ */
+function skipWithoutOracle(t) {
+  if (!hasExtensionOracle) {
+    t.skip("Craftland extension bundle not available (headless environment)");
+    return true;
+  }
+  return false;
+}
+
+test("lossless lexer matches syntax token boundaries on the target corpus", (t) => {
+  if (skipWithoutOracle(t)) return;
   assert.ok(corpus.length >= 5, "The target corpus must contain test fixtures.");
 
   for (const path of corpus) {
@@ -36,7 +50,8 @@ test("lossless lexer matches syntax token boundaries on the target corpus", () =
   }
 });
 
-test("structural parser accepts the target corpus and rare fixtures", () => {
+test("structural parser accepts the target corpus and rare fixtures", (t) => {
+  if (skipWithoutOracle(t)) return;
   const rare = JSON.parse(readFileSync(new URL("../grammar/rare-fixtures.json", import.meta.url), "utf8"));
   const examples = corpus.map((path) => ({
     name: path,
@@ -74,7 +89,8 @@ test("known malformed inputs produce diagnostics without a printable tree", () =
   }
 });
 
-test("line-break rules match the pinned grammar in their syntax roles", () => {
+test("line-break rules match the pinned grammar in their syntax roles", (t) => {
+  if (skipWithoutOracle(t)) return;
   const statement = (body) =>
     'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n  func Run() {\n    ' + body + "\n  }\n}\n";
   const member = (body) =>
@@ -103,7 +119,8 @@ test("line-break rules match the pinned grammar in their syntax roles", () => {
   }
 });
 
-test("syntax tree exposes roles needed by the printer", () => {
+test("syntax tree exposes roles needed by the printer", (t) => {
+  if (skipWithoutOracle(t)) return;
   const graph = [
     'import "StdLibrary.fcc" as StdLibrary',
     "graph Demo {",
