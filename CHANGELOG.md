@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1
+
+- **Extension correctness**: fixed `config-bridge` cache key so changed VSCode setting values (same key count) no longer return a stale resolved config; added regression test.
+- **Service dedupe**: extracted shared Craftland discovery helpers (`src/service/discovery.mjs`) used by both the fs-host and extension host (stdlib/CorePath/editorGen resolution) to prevent drift.
+- **Extension perf/behavior**: gate background workspace warmup to folders that look like FC/Craftland workspaces (`fcconfig.json` / `.fcfmt.json` / `Assets`); named persist/yield constants.
+- **Tests (extensible)**: added directory-based fixture harness (`tests/fixtures/{format,parse,lint}/<case>/`, `tests/fixtures.test.mjs`) so new cases are added by dropping files; seeded initial fixtures. Full suite: 403 pass (includes PVZ corpus).
+
 ## 2.0.0
 
 Clean-room rewrite of the formatter core (the v1 tree was deleted at cutover; there is now exactly one runtime tree under `src/`). Published contracts are unchanged: CLI flags and modes, the `.fcfmt.json` format and its precedence, VSCode settings/command IDs, and the `fclint` baseline format all keep working. Requires Node >= 20.

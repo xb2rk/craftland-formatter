@@ -1,0 +1,9 @@
+import "std.fcc" as std
+
+graph G {
+  func F() {
+    if (a == a) {
+      return
+    }
+  }
+}

@@ -39,64 +39,16 @@ import {
 } from "../symbols/query.mjs";
 import { collectSourceFiles } from "./files.mjs";
 import { createIndexStore } from "./index-store.mjs";
+import { collectStdlibDirs, editorGenDirForProject, isDirectory, readCorePath } from "./discovery.mjs";
 
-/** @param {string} p @returns {boolean} */
-function isDirectory(p) {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
+const PERSIST_DEBOUNCE_MS = 1000;
+const WARMUP_YIELD_EVERY = 15;
 
 /** Stdlib dirs are discovered once (readdir is not free). */
 let cachedStdlibDirs = null;
 function stdlibDirs() {
   if (cachedStdlibDirs) return cachedStdlibDirs;
-  const dirs = [];
-  const localAppData = process.env.LOCALAPPDATA || "";
-  if (localAppData) {
-    dirs.push(path.join(
-      localAppData, "Programs", "Craftland Studio", "resources",
-      "LocalData", "Utilities", "UGCLanguage", "release",
-    ));
-  }
-  const home = process.env.USERPROFILE || process.env.HOME || "";
-  const prefix = "craftlandstudio.ffugclanguage-";
-  const found = [];
-  if (home) {
-    for (const editor of [".vscode", ".vscode-insiders"]) {
-      const root = path.join(home, editor, "extensions");
-      let entries = [];
-      try {
-        entries = fs.readdirSync(root, { withFileTypes: true });
-      } catch {
-        entries = [];
-      }
-      for (const entry of entries) {
-        if (entry.isDirectory() && entry.name.startsWith(prefix)) {
-          found.push(path.join(root, entry.name));
-        }
-      }
-    }
-  }
-  found.sort((a, b) => {
-    const pa = path.basename(a).slice(prefix.length).split(".").map(Number);
-    const pb = path.basename(b).slice(prefix.length).split(".").map(Number);
-    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
-      const diff = (pb[i] || 0) - (pa[i] || 0);
-      if (diff) return diff;
-    }
-    return 0;
-  });
-  for (const dir of found) dirs.push(path.join(dir, "library", "release"));
-  cachedStdlibDirs = dirs.filter((dir) => {
-    try {
-      return fs.statSync(dir).isDirectory();
-    } catch {
-      return false;
-    }
-  });
+  cachedStdlibDirs = collectStdlibDirs();
   return cachedStdlibDirs;
 }
 
@@ -175,7 +127,7 @@ export function createExtensionCore(options = {}) {
   const schedulePersist = () => {
     if (!store) return;
     if (persistTimer) clearTimeout(persistTimer);
-    persistTimer = setTimeout(persistNow, 1000);
+    persistTimer = setTimeout(persistNow, PERSIST_DEBOUNCE_MS);
     persistTimer.unref?.();
   };
 
@@ -185,22 +137,8 @@ export function createExtensionCore(options = {}) {
     if (assetsRoot && host.assetsRoot !== assetsRoot) {
       host.assetsRoot = assetsRoot;
       const projectRoot = path.dirname(assetsRoot);
-      host.editorGenDir = path.join(projectRoot, "Temp", "UGCLanguage", "editorGen");
-      host.corePath = null;
-      for (const candidate of [
-        path.join(projectRoot, "Temp", "UGCLanguage", "fcconfig.json"),
-        path.join(projectRoot, "fcconfig.json"),
-      ]) {
-        try {
-          const cfg = JSON.parse(fs.readFileSync(candidate, "utf8").replace(/^\uFEFF/, ""));
-          if (typeof cfg.CorePath === "string" && cfg.CorePath) {
-            host.corePath = cfg.CorePath;
-            break;
-          }
-        } catch {
-          // fall through
-        }
-      }
+      host.editorGenDir = editorGenDirForProject(projectRoot);
+      host.corePath = readCorePath(projectRoot);
     }
   };
 
@@ -276,7 +214,7 @@ export function createExtensionCore(options = {}) {
     for (let i = 0; i < files.length; i += 1) {
       if (isCancelled()) return false;
       indexOneFile(files[i]);
-      if (i % 15 === 0) {
+      if (i % WARMUP_YIELD_EVERY === 0) {
         await new Promise((resolvePromise) => setImmediate(resolvePromise));
       }
     }

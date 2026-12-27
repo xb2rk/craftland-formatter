@@ -31,11 +31,17 @@ function extractFallbackIndent(formattingOptions) {
   };
 }
 
+function settingsFingerprint(editorSettings) {
+  const keys = Object.keys(editorSettings).sort();
+  if (keys.length === 0) return "";
+  return keys.map((key) => key + "=" + JSON.stringify(editorSettings[key])).join("&");
+}
+
 /**
  * Resolved-config cache over the core resolver: layers VSCode settings
  * (only explicitly-set values, via inspect precedence) and the editor's
  * formatting options under project config resolution, cached per file +
- * fallback indent + settings shape.
+ * fallback indent + explicit setting values.
  */
 function createConfigResolver(vscode, core) {
   const configCache = new Map();
@@ -43,7 +49,7 @@ function createConfigResolver(vscode, core) {
   function getResolvedConfig(fsPath, document = null, formattingOptions = null) {
     const fallbackIndent = extractFallbackIndent(formattingOptions);
     const editorSettings = extractVsCodeSettings(vscode, document);
-    const cacheKey = fsPath + ":" + (fallbackIndent?.style ?? "") + ":" + (fallbackIndent?.size ?? "") + ":" + Object.keys(editorSettings).length;
+    const cacheKey = fsPath + ":" + (fallbackIndent?.style ?? "") + ":" + (fallbackIndent?.size ?? "") + ":" + settingsFingerprint(editorSettings);
     let cached = configCache.get(cacheKey);
 
     if (!cached) {

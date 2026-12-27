@@ -1,0 +1,7 @@
+[
+  {
+    "code": "no-self-compare",
+    "severity": "warn",
+    "message": "Comparing 'a' to itself is always true."
+  }
+]

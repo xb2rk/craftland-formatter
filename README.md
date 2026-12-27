@@ -1,8 +1,8 @@
 # Free Fire Craftland Code Formatter
 
 [![VS Code](https://img.shields.io/badge/VS%20Code-%3E%3D%201.96-blue.svg)](https://code.visualstudio.com/)
-[![Release](https://img.shields.io/badge/Release-v2.0.0-brightgreen.svg)](https://github.com/xb2rk/craftland-formatter/releases)
-[![Tests](https://img.shields.io/badge/Tests-395%20Passed-success.svg)](tests/)
+[![Release](https://img.shields.io/badge/Release-v2.0.1-brightgreen.svg)](https://github.com/xb2rk/craftland-formatter/releases)
+[![Tests](https://img.shields.io/badge/Tests-403%20Passed-success.svg)](tests/)
 [![Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20.mjs)-orange.svg)](package.json)
 
 Production-grade code formatter, static linter, and surgical range-formatting engine for Free Fire Craftland Code (`.fcg`, `.fcc`).
@@ -12,7 +12,7 @@ Production-grade code formatter, static linter, and surgical range-formatting en
 ## Quick Start (VS Code)
 
 ### 1. Install Extension
-Download `fc-format-v5-vscode-2.0.0.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases/tag/v2.0.0) and install via:
+Download `fc-format-v5-vscode-2.0.1.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases/tag/v2.0.1) and install via:
 **Extensions (`Ctrl+Shift+X`) → `...` menu → Install from VSIX...**
 
 ### 2. Enable Format on Save

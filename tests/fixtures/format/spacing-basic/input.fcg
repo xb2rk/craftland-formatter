@@ -1,0 +1,6 @@
+import"std.fcc"as std
+graph G{
+func F(){
+var x=1+2
+}
+}

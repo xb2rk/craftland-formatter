@@ -8,7 +8,7 @@
  * external contracts and never change here.
  */
 
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync, statSync } = require("node:fs");
 const { basename, join } = require("node:path");
 
 const { createConfigResolver } = require("./host/config-bridge.cjs");
@@ -161,13 +161,24 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     );
   }
 
+  function looksLikeFcWorkspace(folderPath) {
+    try {
+      if (existsSync(join(folderPath, "fcconfig.json")) || existsSync(join(folderPath, ".fcfmt.json"))) return true;
+      if (statSync(join(folderPath, "Assets")).isDirectory()) return true;
+    } catch {
+      // not an FC workspace root
+    }
+    return false;
+  }
+
   // Low-priority background warm-up of the symbol index (persisted
-  // snapshot first, changed files rebuilt during the walk).
+  // snapshot first, changed files rebuilt during the walk). Skip folders
+  // that do not look like a Craftland/FC workspace to avoid needless work.
   if (core?.warmupWorkspaceIndex) {
     const folders = vscode.workspace?.workspaceFolders ?? [];
     for (const folder of folders) {
       const folderPath = folder?.uri?.fsPath;
-      if (folderPath) {
+      if (folderPath && looksLikeFcWorkspace(folderPath)) {
         setTimeout(() => {
           if (statusBar) {
             statusBar.text = "$(sync~spin) FC Format: indexing…";
