@@ -9,10 +9,11 @@
 | [`LINTING.md`](./LINTING.md) | Lint rules/config/baseline/exit code | Current |
 | [`TESTING_AND_VERIFICATION.md`](./TESTING_AND_VERIFICATION.md) | Cách verify + invariants | Current |
 | [`TROUBLESHOOTING.md`](./TROUBLESHOOTING.md) | Chẩn đoán sự cố thường gặp | Current |
-| [`V2_DEEP_AUDIT.md`](./V2_DEEP_AUDIT.md) | Deep audit + feature-preservation matrix + V2 acceptance criteria | Current (planning) |
-| [`V2_STEP0_INVENTORY.md`](./V2_STEP0_INVENTORY.md) | Bước 0: verify inventory (providers own/defer, lint↔compiler map, repo/tag) | Current (planning, chờ duyệt) |
-| [`V2_TEST_MATRIX.md`](./V2_TEST_MATRIX.md) | Bước 1: test matrix skeleton theo GRAMMAR.md | Current (planning, chờ duyệt) |
-| [`GRAMMAR_AND_SYNTAX.md`](./GRAMMAR_AND_SYNTAX.md) | Redirect stub tới canonical grammar | Legacy redirect |
+| [`history/v2/V2_DEEP_AUDIT.md`](./history/v2/V2_DEEP_AUDIT.md) | Deep audit + feature-preservation matrix + V2 acceptance criteria | History (v2 planning) |
+| [`history/v2/V2_STEP0_INVENTORY.md`](./history/v2/V2_STEP0_INVENTORY.md) | Bước 0: verify inventory (providers own/defer, lint↔compiler map, repo/tag) | History (v2 planning) |
+| [`history/v2/V2_TEST_MATRIX.md`](./history/v2/V2_TEST_MATRIX.md) | Bước 1: test matrix skeleton theo GRAMMAR.md | History (v2 planning) |
+| [`history/v2/V2_ROADMAP.md`](./history/v2/V2_ROADMAP.md) | V2 roadmap / phase plan | History (v2 planning) |
+| [`GRAMMAR_AND_SYNTAX.md`](./GRAMMAR_AND_SYNTAX.md) | Redirect stub tới canonical grammar | Redirect stub |
 | [`history/`](./history/) | Evidence/probe/phase design cũ | Historical |
 
 ## Quy ước

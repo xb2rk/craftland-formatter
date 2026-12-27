@@ -13,7 +13,7 @@ const SELECTOR = [
  * code action, document symbols, completion, document links, folding
  * ranges and workspace symbols (Ctrl+T). Definition/signature help are
  * deliberately not registered: same-file locals belong to the official
- * LSP (see docs/V2_ROADMAP.md, Phase 3 boundary). Workspace-symbol
+ * LSP (see docs/history/v2/V2_ROADMAP.md, Phase 3 boundary). Workspace-symbol
  * cancellation bridges the VSCode token into an AbortController signal
  * the core query layer consumes directly.
  */

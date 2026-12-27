@@ -55,4 +55,4 @@ source
 
 ## Historical docs
 
-`V2_ROADMAP.md`, `V2_STEP0_INVENTORY.md`, `V2_DEEP_AUDIT.md`, `V2_TEST_MATRIX.md` are planning/audit history; they may mention `src-v2`/v1 cutover stages. The live design is the code + this file.
+`docs/history/v2/V2_ROADMAP.md`, `V2_STEP0_INVENTORY.md`, `V2_DEEP_AUDIT.md`, `V2_TEST_MATRIX.md` are planning/audit history (moved under `docs/history/v2/`); they may mention `src-v2`/v1 cutover stages. The live design is the code + this file.

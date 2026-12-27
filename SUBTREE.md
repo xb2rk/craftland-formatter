@@ -17,7 +17,7 @@ git subtree pull --prefix=tools/fc-format formatter main --squash
 
 - Cấm chiều ngược ở giai đoạn sau flip: không sửa trực tiếp trên formatter repo
   bằng tay rồi pull đè nếu bản PVZ đang có commit riêng chưa upstream; phải
-  xử lý divergence bằng subtree split trước (xem `docs/V2_ROADMAP.md` Phase 1).
-- Roadmap và quyết định kiến trúc: `docs/V2_ROADMAP.md`,
-  `docs/V2_STEP0_INVENTORY.md`, `docs/V2_TEST_MATRIX.md` trong thư mục này
+  xử lý divergence bằng subtree split trước (xem `docs/history/v2/V2_ROADMAP.md` Phase 1).
+- Roadmap và quyết định kiến trúc (lịch sử v2): `docs/history/v2/V2_ROADMAP.md`,
+  `docs/history/v2/V2_STEP0_INVENTORY.md`, `docs/history/v2/V2_TEST_MATRIX.md`
   (đi theo subtree từ formatter repo sau các lần sync).
