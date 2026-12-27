@@ -160,7 +160,12 @@ Acceptance:
       `gen-config-artifacts --check` sạch — đồng thời sửa so sánh EOL-insensitive trong
       `--check` (checkout CRLF bị báo stale giả), test schema-sync của v1 chuyển xanh.
 - [x] Arch-guard xanh (pure packages cấm fs/env/child_process, import một hướng);
-      `npm run test:v2`: 16 tests, 16 pass, 0 fail.
+      `npm run test:v2`: 23 tests, 23 pass, 0 fail.
+- [x] Sau scaffold, `lex` và `config` đã được viết lại sạch theo từng trách nhiệm
+      (`lex`: tokens/literals/scanner tách file; `config`: registry thuần dữ liệu +
+      validation, bỏ `printerOptions` về tầng format) với differential tests so v1
+      và oracle — commits `b31b9b9`, `f2e11da`. Chỉ dữ liệu đã pin được mang sang
+      (lexicon generated, bảng defaults); logic v1 không còn nằm trong `src-v2`.
 
 ## Phase 5 — P2 Parser: AST đầy đủ theo GRAMMAR §3–§11
 
