@@ -101,6 +101,15 @@ test("golden: value call wraps without trailing comma, hug close (GRAMMAR §12.5
   );
 });
 
+test("wrap.parameters preserve keeps direct source breaks; auto reflattens", () => {
+  const input = "event Changed(firstLongParameter int,\nsecondLongParameter int)\n";
+  const preserved = formatted(input, "fcc");
+  assert.equal(preserved, "event Changed(firstLongParameter int,\n  secondLongParameter int)\n");
+  assert.equal(formatted(preserved, "fcc"), preserved, "preserve must be idempotent");
+  const flat = formatted(input, "fcc", { "wrap.parameters": "auto" });
+  assert.equal(flat, "event Changed(firstLongParameter int, secondLongParameter int)\n");
+});
+
 test("field alignment pads equals signs to one column (GRAMMAR §12.9)", () => {
   const source = memberSource('  _SHORT int = 1\n  _MUCH_LONGER_NAME string = "x"');
   const output = formatted(source);

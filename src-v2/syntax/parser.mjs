@@ -44,6 +44,7 @@ const ASSIGN_OPS = new Set([
 ]);
 const PREFIX_OPS = new Set(["!", "~", "-", "+"]);
 const VECTOR_HEADS = new Set(["Vector2", "Vector3", "Quaternion"]);
+const GENERIC_TYPE_HEADS = new Set(["List", "Map", "entity"]);
 const STATEMENT_KEYWORDS = new Set([
   "for", "if", "while", "switch", "var", "return", "break", "continue",
 ]);
@@ -143,7 +144,9 @@ class Parser {
     const end = anchor ? anchor.end : start;
     const { line, column } = this.sourceText.offsetToLineCol(start);
     this.lastAbortLine = line;
-    this.diagnostics.push({ phase: "parse", code, message, start, end, line, column });
+    // Diagnostic columns are 0-based throughout the tool (lexer tokens,
+    // lint reports); SourceText columns are 1-based for editor positions.
+    this.diagnostics.push({ phase: "parse", code, message, start, end, line, column: column - 1 });
     throw new ParseAbort(message);
   }
 
@@ -658,7 +661,7 @@ class Parser {
     if (!token) this.fail(C.ExpectedBasicLiteralDefault, "Expected a literal default value.");
     if (VECTOR_HEADS.has(token.text) && this.peek(1)?.text === "{") {
       const head = this.take();
-      const group = this.parseDelimitedGroup(N.Collection, "collection");
+      const group = this.parseDelimitedGroup(N.Collection, "collection", head);
       return createNode(N.Expression, head.start, group.end, [group]);
     }
     if ((token.text === "-" || token.text === "+") && /_LIT$/.test(this.peek(1)?.kind ?? "")) {
@@ -694,13 +697,21 @@ class Parser {
     }
     this.take();
     let end = first.end;
+    let lastSegment = first.text;
     // Dotted domain prefixes: StdLib.Foo, A.B.C
     while (this.at(".") && this.startsType(this.peek(1)) && this.isNameToken(this.peek(1))) {
       this.take();
-      end = this.expectName(C.ExpectedIdentifier, "Expected a type name after '.'.").end;
+      const segment = this.expectName(C.ExpectedIdentifier, "Expected a type name after '.'.");
+      end = segment.end;
+      lastSegment = segment.text;
     }
     const children = [];
     if (this.at("<")) {
+      // Oracle: arbitrary `Foo<Bar>` is not a domainType — generics only
+      // on List/Map/entity heads (GRAMMAR §9.2).
+      if (!GENERIC_TYPE_HEADS.has(lastSegment)) {
+        this.fail(C.ExpectedToken, `Type arguments are not allowed on '${lastSegment}'; only List, Map and entity are generic.`, this.current());
+      }
       const args = this.parseTypeArguments();
       children.push(args);
       end = args.end;
@@ -828,7 +839,7 @@ class Parser {
             start: token.start,
             end: token.end,
             line,
-            column,
+            column: column - 1,
           });
         } else {
           this.fail(C.AssignmentInCondition, `Assignment operator '${token.text}' is not allowed in a condition; use a comparison.`, token);
@@ -1028,7 +1039,7 @@ class Parser {
         let usage;
         if (token.text === "{") usage = "collection";
         else if (token.text === "(" && last && !isCallBarrier(last)) usage = callUsage ?? "value";
-        const group = this.parseDelimitedGroup(kind, usage);
+        const group = this.parseDelimitedGroup(kind, usage, token.text === "{" ? last : null);
         if (token.text === "(" && last && !isCallBarrier(last)) group.kind = N.Call;
         children.push(group);
         last = this.previous();
@@ -1195,7 +1206,7 @@ class Parser {
       // (`target<Collider> == nil`), not a missing operand.
       const prevIsAngle = prev.text === ">" || prev.text === "<";
       if (prevIsBinary && tokenIsBinary && !prevIsAngle && !PREFIX_OPS.has(token.text) && !isShiftPair(prev.text, token.text)) {
-        this.fail(C.InvalidOperatorSequence, `Unexpected operator '${token.text}' after '${prev.text}'.`, token);
+        this.fail(C.InvalidOperatorSequence, `Expected an operand after '${prev.text}' but found '${token.text}'.`, token);
       }
     }
   }
@@ -1211,6 +1222,76 @@ class Parser {
   }
 
   /**
+   * Split interior tokens on top-level commas. Angle depth counts only
+   * glued `<` (type arguments), so spaced comparisons never swallow commas.
+   * @param {readonly import("../lex/tokens.mjs").Token[]} tokens
+   * @returns {import("../lex/tokens.mjs").Token[][]}
+   */
+  splitTopLevelItems(tokens) {
+    const items = [[]];
+    let depth = 0;
+    let angleDepth = 0;
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      const prev = tokens[i - 1];
+      if (token.text === "<" && prev && prev.end === token.start) angleDepth += 1;
+      else if (token.text === ">" && angleDepth > 0 && prev && prev.end === token.start) angleDepth -= 1;
+      if (token.text === "(" || token.text === "[" || token.text === "{") depth += 1;
+      else if (token.text === ")" || token.text === "]" || token.text === "}") depth = Math.max(0, depth - 1);
+      if (token.text === "," && depth === 0 && angleDepth === 0) {
+        items.push([]);
+        continue;
+      }
+      items.at(-1).push(token);
+    }
+    if (items.length > 1 && items.at(-1).length === 0) items.pop();
+    return items;
+  }
+
+  /** @param {import("../lex/tokens.mjs").Token | null} head */
+  isPlainStructHead(head) {
+    if (!head) return false;
+    if (head.text === ">" || head.text === "LocString") return false;
+    if (VECTOR_HEADS.has(head.text) || GENERIC_TYPE_HEADS.has(head.text)) return false;
+    return head.kind === "IDENTIFIER" || TYPE_KEYWORD_KINDS.has(head.kind);
+  }
+
+  /**
+   * Oracle shape rules for brace groups (GRAMMAR §10.1): plain struct
+   * composites carry named fields only (empty allowed); LocString is
+   * exactly `key, {args}`. Bare/vector/generic composites stay positional.
+   * @param {string} kind
+   * @param {import("../lex/tokens.mjs").Token | null} head
+   * @param {readonly import("../lex/tokens.mjs").Token[]} interior
+   * @param {import("../lex/tokens.mjs").Token} open
+   * @param {import("../lex/tokens.mjs").Token} close
+   */
+  validateBraceGroup(kind, head, interior, open, close) {
+    if (kind === N.LocalizedString || head?.text === "LocString") {
+      const items = this.splitTopLevelItems(interior);
+      // Corpus/oracle form: LocString{key, {args}} or LocString{key, List<T>{...}}.
+      const valid = items.length === 2 && items[0].length > 0 &&
+        items[1].some((token) => token.text === "{");
+      if (!valid) {
+        this.fail(C.InvalidLocalizedString, "Localized string literals require the form LocString{key, {args}}.", close);
+      }
+      return;
+    }
+    if (!this.isPlainStructHead(head)) return;
+    if (interior.length === 0) return;
+    for (const item of this.splitTopLevelItems(interior)) {
+      const nameOk = item[0] && this.isNameToken(item[0]);
+      if (!nameOk || item[1]?.text !== "=") {
+        this.fail(
+          C.ExpectedStructField,
+          `Struct literal '${head.text}' requires named fields (field = value).`,
+          item[0] ?? open,
+        );
+      }
+    }
+  }
+
+  /**
    * Consume one balanced delimited group starting at the current token.
    * Validates the trailing-comma contract (GRAMMAR §12.5, oracle-probed):
    * multiline collections and multiline bare calls require a trailing
@@ -1218,9 +1299,13 @@ class Parser {
    * are left to the layout contract, not parse rejection.
    * @param {string} kind Node kind for the group node.
    * @param {"bare" | "value" | "collection"} [usage]
+   * @param {import("../lex/tokens.mjs").Token | null} [head] Token right before
+   *   `{` (the composite head); drives struct/LocString shape validation.
    */
-  parseDelimitedGroup(kind, usage) {
+  parseDelimitedGroup(kind, usage, head = null) {
     const open = this.take();
+    const interiorStart = this.stream.index;
+    let prevToken = null;
     const closeText = { "(": ")", "[": "]", "{": "}", "<": ">" }[open.text];
     const children = [];
     let angleDepth = 0;
@@ -1243,18 +1328,28 @@ class Parser {
       }
       if (this.isAnonymousFunctionStart()) {
         children.push(this.parseAnonymousFunction());
+        prevToken = this.previous();
         continue;
       }
       if (token.text === "(" || token.text === "[" || token.text === "{") {
         const childKind = token.text === "(" ? N.Parenthesized : token.text === "[" ? N.Index : N.Collection;
         const childUsage = token.text === "{" ? "collection" : token.text === "(" ? "value" : undefined;
-        children.push(this.parseDelimitedGroup(childKind, childUsage));
+        const childHead = token.text === "{" ? prevToken : null;
+        if (token.text === "{" && prevToken?.text === "LocString") {
+          children.push(this.parseDelimitedGroup(N.LocalizedString, childUsage, childHead));
+        } else {
+          children.push(this.parseDelimitedGroup(childKind, childUsage, childHead));
+        }
+        prevToken = this.previous();
         continue;
       }
-      this.take();
+      prevToken = this.take();
     }
     if (this.done()) this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
     const close = this.take();
+    if (open.text === "{") {
+      this.validateBraceGroup(kind, head, this.stream.tokens.slice(interiorStart, this.stream.index - 1), open, close);
+    }
     const beforeClose = this.stream.tokens[this.stream.index - 2] ?? null;
     const hasTrailingComma = beforeClose?.text === ",";
     const multiline = this.stream.hasLineBreakBetween(open.end, close.start);

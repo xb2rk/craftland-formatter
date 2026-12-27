@@ -438,6 +438,47 @@ export class PrinterContext {
     return null;
   }
 
+  /** Mandatory source boundary: one hardline plus capped blank lines. */
+  sourceBreak(start, end) {
+    const blanks = countBlanksInRange(this.source, start, end);
+    return concat(
+      hardline,
+      ...Array(Math.min(blanks, this.style.blankLines.maxConsecutive)).fill(hardline),
+    );
+  }
+
+  /**
+   * `wrap.parameters: "preserve"` (v1 contract): direct source breaks
+   * between parameter tokens survive at the same positions, spacing and
+   * structural indentation normalize, width never forces new breaks.
+   */
+  printPreservedParameterList(node, open, close, interior, headDoc) {
+    const docs = [];
+    let previous = { type: "token", token: open, text: open.text, start: open.start, end: open.end };
+    let beforePrevious;
+    let hasDirectBreak = false;
+    for (const part of interior) {
+      const hadBreak = hasLineBreakInRange(this.source, previous.end, part.start);
+      hasDirectBreak ||= hadBreak;
+      docs.push(
+        hadBreak
+          ? this.sourceBreak(previous.end, part.start)
+          : separateParts(this.source, this.style, previous, part, node.kind, beforePrevious),
+        this.printPart(part, node.kind),
+      );
+      beforePrevious = previous;
+      previous = part;
+    }
+    const closing = hasLineBreakInRange(this.source, previous.end, close.start)
+      ? this.sourceBreak(previous.end, close.start)
+      : emptyText;
+    const content = concat(...docs);
+    return group(
+      concat(headDoc, text(open.text), hasDirectBreak ? indent(content, 1) : content, closing, text(close.text)),
+      "never",
+    );
+  }
+
   /** Split interior parts into comma-separated items (dropping a trailing comma). */
   splitItems(parts) {
     const items = [[]];
@@ -560,6 +601,9 @@ export class PrinterContext {
     }
 
     const headDoc = headParts.length ? this.printSequence(headParts, kind) : emptyText;
+    if (kind === "ParameterList" && this.style.wrap.parameters === "preserve") {
+      return this.printPreservedParameterList(node, open, close, interior, headDoc);
+    }
     if (kind === "Decorator") {
       return group(concat(headDoc, text(open.text), this.printSequence(interior, kind), text(close.text)), "never");
     }

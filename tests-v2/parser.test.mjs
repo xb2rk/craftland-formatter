@@ -130,6 +130,23 @@ test("parses switch/case/default with bodies and nesting", () => {
   assert.ok(text.includes("SwitchClause"));
 });
 
+test("struct literals require named fields; LocString requires key + args block (oracle)", () => {
+  assert.equal(accepted(graphWith("var v = SpawnInfo{position = Vector3{0, 0, 0}}")), true);
+  assert.equal(accepted(graphWith("var v = SpawnInfo{}")), true);
+  assert.equal(accepted(graphWith('var v = LocString{"k", {1}}')), true);
+  assert.equal(accepted(graphWith("var v = List<int>{1}")), true);
+  const positional = codes(graphWith("var v = SpawnInfo{1, 2}"));
+  assert.ok(positional.includes("expected-struct-field"), positional.join(","));
+  const nested = codes(graphWith("var v = Outer{a = Inner{1, 2}}"));
+  assert.ok(nested.includes("expected-struct-field"), nested.join(","));
+  const mixed = codes(graphWith("var v = SpawnInfo{x = 1, 2}"));
+  assert.ok(mixed.includes("expected-struct-field"), mixed.join(","));
+  const colorComposite = codes(graphWith("var v = Color{1, 2, 3}"));
+  assert.ok(colorComposite.includes("expected-struct-field"), colorComposite.join(","));
+  const locstring = codes(graphWith('var v = LocString{"KEY"}'));
+  assert.ok(locstring.includes("invalid-localized-string"), locstring.join(","));
+});
+
 test("switch rejects a missing colon and clauses outside a switch", () => {
   const missingColon = graphWith("switch 1 {\n    case 1\n      Do()\n    }");
   assert.ok(codes(missingColon).includes("expected-switch-colon"));

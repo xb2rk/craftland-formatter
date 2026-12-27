@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 
 /**
- * @fileoverview Standalone CLI runner for the Craftland FC Linter.
+ * @fileoverview Standalone CLI runner for the Craftland FC Linter (v2 core).
  *
- * Scans `.fcg` and `.fcc` files, checks for code safety, logic bugs,
- * and style violations, and reports diagnostics in stylish or JSON format.
+ * Scans `.fcg`/`.fcc` files through a shared WorkspaceIndex so semantic
+ * rules resolve imports, and reports stylish or JSON diagnostics with
+ * the documented 0/1/2 exit contract.
  */
 
 import * as fs from "node:fs";
 import { dirname, resolve } from "node:path";
-import { discoverFiles } from "../src/cli.mjs";
-import { lintSource } from "../src/lint/engine.mjs";
-import { loadLintConfig, loadLintConfigFile } from "../src/lint/config.mjs";
-import { applyBaseline, entriesFromResults } from "../src/lint/baseline.mjs";
+import { discoverFiles } from "../src-v2/service/cli.mjs";
+import { lintSource } from "../src-v2/lint/engine.mjs";
+import { loadLintConfig, loadLintConfigFile } from "../src-v2/service/lint-config.mjs";
+import { applyBaseline, entriesFromResults } from "../src-v2/lint/baseline.mjs";
+import { WorkspaceIndex } from "../src-v2/symbols/index.mjs";
+import { createFsHost } from "../src-v2/service/fs-host.mjs";
 
 function printHelp() {
   console.log(`
@@ -33,6 +36,17 @@ reported as error diagnostics and fail the run.
 `);
 }
 
+function packageVersion() {
+  for (const rel of ["../package.json", "../../package.json"]) {
+    try {
+      return JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), "utf8")).version;
+    } catch {
+      // try next layout
+    }
+  }
+  return "0.0.0";
+}
+
 async function main() {
   const args = process.argv.slice(2);
 
@@ -42,8 +56,7 @@ async function main() {
   }
 
   if (args.includes("--version") || args.includes("-v")) {
-    const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    console.log(`fclint v${pkg.version}`);
+    console.log(`fclint v${packageVersion()}`);
     process.exit(0);
   }
 
@@ -54,31 +67,20 @@ async function main() {
   let baselineUpdatePath = null;
   const paths = [];
 
-  for (let i = 0; i < args.length; i++) {
+  for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === "--format") {
-      format = args[++i];
-    } else if (arg.startsWith("--format=")) {
-      format = arg.slice("--format=".length);
-    } else if (arg === "--max-warnings") {
-      maxWarnings = parseInt(args[++i], 10);
-    } else if (arg.startsWith("--max-warnings=")) {
-      maxWarnings = parseInt(arg.slice("--max-warnings=".length), 10);
-    } else if (arg === "--config") {
-      configPath = args[++i];
-    } else if (arg.startsWith("--config=")) {
-      configPath = arg.slice("--config=".length);
-    } else if (arg === "--baseline") {
-      baselinePath = args[++i];
-    } else if (arg.startsWith("--baseline=")) {
-      baselinePath = arg.slice("--baseline=".length);
-    } else if (arg === "--baseline-update") {
-      baselineUpdatePath = args[++i];
-    } else if (arg.startsWith("--baseline-update=")) {
-      baselineUpdatePath = arg.slice("--baseline-update=".length);
-    } else if (!arg.startsWith("--")) {
-      paths.push(arg);
-    } else {
+    if (arg === "--format") format = args[++i];
+    else if (arg.startsWith("--format=")) format = arg.slice("--format=".length);
+    else if (arg === "--max-warnings") maxWarnings = parseInt(args[++i], 10);
+    else if (arg.startsWith("--max-warnings=")) maxWarnings = parseInt(arg.slice("--max-warnings=".length), 10);
+    else if (arg === "--config") configPath = args[++i];
+    else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length);
+    else if (arg === "--baseline") baselinePath = args[++i];
+    else if (arg.startsWith("--baseline=")) baselinePath = arg.slice("--baseline=".length);
+    else if (arg === "--baseline-update") baselineUpdatePath = args[++i];
+    else if (arg.startsWith("--baseline-update=")) baselineUpdatePath = arg.slice("--baseline-update=".length);
+    else if (!arg.startsWith("--")) paths.push(arg);
+    else {
       console.error(`Unknown option: ${arg}`);
       process.exit(2);
     }
@@ -102,9 +104,6 @@ async function main() {
     process.exit(0);
   }
 
-  // Lint config: explicit --config wins; otherwise discover `.fclint.json`
-  // upward from the first target path. Config errors are exit-2 (tooling)
-  // failures, never silent defaults — a typo'd rule must not pass CI.
   let lintConfig;
   try {
     lintConfig = configPath
@@ -116,34 +115,38 @@ async function main() {
   }
   const lintOptions = { rules: lintConfig.rules };
 
-  const results = [];
-  let totalErrors = 0;
-  let totalWarnings = 0;
-
+  // Shared index so cross-file semantic rules resolve imports.
+  const index = new WorkspaceIndex(createFsHost(paths[0]));
+  const sources = new Map();
   for (const file of files) {
     try {
       const source = fs.readFileSync(file, "utf8");
-      const { lintResult } = lintSource(source, lintOptions, file);
-
-      if (lintResult.diagnostics.length > 0) {
-        results.push({
-          filePath: file,
-          diagnostics: lintResult.diagnostics,
-          errorCount: lintResult.errorCount,
-          warningCount: lintResult.warningCount,
-        });
-        totalErrors += lintResult.errorCount;
-        totalWarnings += lintResult.warningCount;
-      }
+      sources.set(file, source);
+      index.setFile(file, source);
     } catch (err) {
       console.error(`Error reading ${file}: ${err.message}`);
       process.exit(2);
     }
   }
 
-  // Baseline: --baseline-update (re)records the current diagnostics and
-  // then applies them, so the run exits clean; --baseline only applies.
-  // Paths are stored relative to the invocation cwd (run from repo root).
+  const results = [];
+  let totalErrors = 0;
+  let totalWarnings = 0;
+
+  for (const file of files) {
+    const { lintResult } = lintSource(sources.get(file), lintOptions, file, index);
+    if (lintResult.diagnostics.length > 0) {
+      results.push({
+        filePath: file,
+        diagnostics: lintResult.diagnostics,
+        errorCount: lintResult.errorCount,
+        warningCount: lintResult.warningCount,
+      });
+      totalErrors += lintResult.errorCount;
+      totalWarnings += lintResult.warningCount;
+    }
+  }
+
   let suppressed = 0;
   if (baselineUpdatePath || baselinePath) {
     let entries;
@@ -179,7 +182,6 @@ async function main() {
   if (format === "json") {
     console.log(JSON.stringify(results, null, 2));
   } else {
-    // Stylish format
     for (const res of results) {
       console.log(`\n${res.filePath}`);
       for (const diag of res.diagnostics) {
@@ -189,7 +191,6 @@ async function main() {
         console.log(`  ${pos} ${sev.padEnd(16)} ${diag.message}  ${rule}`);
       }
     }
-
     const totalProblems = totalErrors + totalWarnings;
     if (totalProblems > 0) {
       const errStr = `${totalErrors} error${totalErrors === 1 ? "" : "s"}`;
@@ -200,14 +201,8 @@ async function main() {
     }
   }
 
-  if (totalErrors > 0) {
-    process.exit(1);
-  }
-
-  if (maxWarnings >= 0 && totalWarnings > maxWarnings) {
-    process.exit(1);
-  }
-
+  if (totalErrors > 0) process.exit(1);
+  if (maxWarnings >= 0 && totalWarnings > maxWarnings) process.exit(1);
   process.exit(0);
 }
 
