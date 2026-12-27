@@ -51,6 +51,7 @@ export const NodeKind = Object.freeze({
   ForStatement: "ForStatement",
   WhileStatement: "WhileStatement",
   SwitchStatement: "SwitchStatement",
+  SwitchBlock: "SwitchBlock",
   SwitchClause: "SwitchClause",
   Expression: "Expression",
   Call: "Call",

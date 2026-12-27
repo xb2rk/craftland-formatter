@@ -8,6 +8,7 @@ test("public facade exports exactly the supported surface", () => {
     "ConfigError",
     "NodeKind",
     "OPTIONS",
+    "PARSE_DIAGNOSTIC_CODES",
     "SourceText",
     "createNode",
     "createSourceText",
@@ -17,6 +18,8 @@ test("public facade exports exactly the supported surface", () => {
     "lexSource",
     "nestLeaves",
     "optionLeaves",
+    "parseSource",
+    "parseTolerantSource",
     "validateLeaf",
   ]);
 });

@@ -19,3 +19,5 @@ export {
 } from "./config/registry.mjs";
 export { SourceText, createSourceText } from "./core/source.mjs";
 export { NodeKind, createNode, isNodeKind } from "./syntax/ast.mjs";
+export { parseSource, parseTolerantSource } from "./syntax/parser.mjs";
+export { PARSE_DIAGNOSTIC_CODES } from "./syntax/diagnostics.mjs";
