@@ -1,0 +1,8 @@
+// Hermetic stand-in for the engine Math library, used by checker tests
+// so import resolution succeeds without a Craftland Studio install.
+import "StdLibrary.fcc" as StdLibrary
+
+/**
+  Absolute value of a number.
+  */
+func Abs(value Number) Number

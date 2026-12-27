@@ -15,7 +15,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_RULES } from "../src/lint/rules/index.mjs";
+import { BUILTIN_RULES } from "../src-v2/lint/rules/index.mjs";
 
 // Rules whose diagnostics carry an autofix today. Kept explicit (not
 // sniffed from source text) so adding a fix is a reviewed registry change.
@@ -41,6 +41,7 @@ const registry = {
       category: rule.meta?.category ?? "correctness",
       tier: rule.meta?.tier ?? "B",
       officialOverlap: rule.meta?.officialOverlap ?? "possible",
+      stockCode: rule.meta?.stockCode ?? null,
       fixable: FIXABLE.has(rule.id),
     }))
     .sort((a, b) => a.id.localeCompare(b.id)),

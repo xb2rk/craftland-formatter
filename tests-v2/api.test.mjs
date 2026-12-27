@@ -5,10 +5,12 @@ import * as api from "../src-v2/index.mjs";
 
 test("public facade exports exactly the supported surface", () => {
   assert.deepEqual(Object.keys(api).sort(), [
+    "BUILTIN_RULES",
     "ConfigError",
     "NodeKind",
     "OPTIONS",
     "PARSE_DIAGNOSTIC_CODES",
+    "RULES_BY_ID",
     "SourceText",
     "WorkspaceIndex",
     "buildProjectIndex",
@@ -32,6 +34,8 @@ test("public facade exports exactly the supported surface", () => {
     "isObject",
     "isValidSnapshot",
     "lexSource",
+    "lintDocument",
+    "lintSource",
     "nestLeaves",
     "optionLeaves",
     "parseSource",

@@ -17,7 +17,7 @@ function collectMjs(directory) {
 }
 
 const allFiles = collectMjs(rootPath);
-const purePackages = ["lex", "config", "syntax", "core", "resolve", "symbols", "graphify"];
+const purePackages = ["lex", "config", "syntax", "core", "resolve", "symbols", "graphify", "lint"];
 
 /** Imports a pure package may make, by package segment under src-v2/. */
 const ALLOWED = {
@@ -28,6 +28,7 @@ const ALLOWED = {
   resolve: new Set(["resolve", "lex", "core", "syntax"]),
   symbols: new Set(["symbols", "resolve", "lex", "core", "syntax"]),
   graphify: new Set(["graphify", "resolve", "symbols"]),
+  lint: new Set(["lint", "resolve", "symbols", "lex", "core", "syntax"]),
 };
 
 function packageOf(file) {

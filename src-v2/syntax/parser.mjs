@@ -108,6 +108,7 @@ class Parser {
     /** @type {object[]} */
     this.diagnostics = [];
     this.lastAbortLine = 1;
+    this.seenImport = false;
   }
 
   /** @returns {{ tree: object | null, diagnostics: object[] }} */
@@ -329,6 +330,7 @@ class Parser {
     } else {
       this.fail(C.ExpectedImportTarget, "Expected a string path or a name after 'import'.", first);
     }
+    this.seenImport = true;
     return createNode(N.Import, start.start, end, []);
   }
 
@@ -336,6 +338,10 @@ class Parser {
 
   parseGraphDecl(decorators) {
     const declStart = decorators[0]?.start ?? this.current().start;
+    // Graph files require at least one import (oracle graphFile shape).
+    if (!this.seenImport) {
+      this.fail(C.MissingImport, "Graph files require at least one import.", this.current());
+    }
     if (this.at("static")) this.take();
     this.expectText("graph", "Expected 'graph'.");
     const name = this.current();
@@ -803,13 +809,30 @@ class Parser {
   }
 
   validateNoAssignmentInCondition(startIndex, endIndex) {
+    // Brace depth only (v1/oracle semantics): `=` inside struct/composite
+    // literals is legal, but parenthesized `(hp = 0)` is still rejected.
     let depth = 0;
     for (let i = startIndex; i < endIndex; i += 1) {
       const token = this.stream.tokens[i];
-      if (token.text === "{" || token.text === "(" || token.text === "[") depth += 1;
-      else if (token.text === "}" || token.text === ")" || token.text === "]") depth = Math.max(0, depth - 1);
+      if (token.text === "{") depth += 1;
+      else if (token.text === "}") depth = Math.max(0, depth - 1);
       else if (depth === 0 && (token.text === "=" || token.text === ":=")) {
-        this.fail(C.AssignmentInCondition, `Assignment operator '${token.text}' is not allowed in a condition; use a comparison.`, token);
+        if (this.tolerant) {
+          // Tolerant mode keeps the statement so the lint rule can warn
+          // on it in the editor; strict mode aborts as before.
+          const { line, column } = this.sourceText.offsetToLineCol(token.start);
+          this.diagnostics.push({
+            phase: "parse",
+            code: C.AssignmentInCondition,
+            message: `Assignment operator '${token.text}' is not allowed in a condition; use a comparison.`,
+            start: token.start,
+            end: token.end,
+            line,
+            column,
+          });
+        } else {
+          this.fail(C.AssignmentInCondition, `Assignment operator '${token.text}' is not allowed in a condition; use a comparison.`, token);
+        }
       }
     }
   }
