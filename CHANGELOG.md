@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2
+
+- **Perf (extension/index):** `searchWorkspaceSymbols` no longer rescans the full workspace on every query; scans are reused within a short TTL (30s) while watcher/warmup keep the index fresh.
+- **Walker ignores:** `collectSourceFiles` now respects root `.fcfmtignore` and (best-effort) `.gitignore` in addition to always skipping dotdirs/`node_modules`; optional `respectIgnore:false` for callers that need raw walk.
+- **Quality/flow:** added `tests/service-files.test.mjs`, `test:fixtures`/`verify` scripts; removed double-stat in walker. Full suite: 405 pass (incl. PVZ corpus).
+
 ## 2.0.1
 
 - **Extension correctness**: fixed `config-bridge` cache key so changed VSCode setting values (same key count) no longer return a stale resolved config; added regression test.

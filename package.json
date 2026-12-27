@@ -1,6 +1,6 @@
 {
   "name": "fc-format-v5",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "bin": {
@@ -30,6 +30,8 @@
     "test:extension": "node --test tests/extension.test.mjs",
     "test:extension:host": "node scripts/test-extension-host.mjs",
     "test:extension:vsix": "node scripts/test-extension-host.mjs --vsix",
+    "test:fixtures": "node --test tests/fixtures.test.mjs",
+    "verify": "node scripts/test.mjs && node scripts/gen-config-artifacts.mjs --check && node scripts/gen-lexicon.mjs --check && node scripts/gen-lint-registry.mjs --check",
     "clean": "node scripts/clean.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "config:generate": "node scripts/gen-config-artifacts.mjs",

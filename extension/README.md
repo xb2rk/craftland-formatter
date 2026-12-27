@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://img.shields.io/badge/VS%20Code-%3E%3D%201.96-blue"><img src="https://img.shields.io/badge/VS%20Code-%3E%3D%201.96-blue" alt="VS Code" /></a>
-  <a href="https://img.shields.io/badge/Release-v2.0.1-brightgreen"><img src="https://img.shields.io/badge/Release-v2.0.1-brightgreen" alt="Release" /></a>
+  <a href="https://img.shields.io/badge/Release-v2.0.2-brightgreen"><img src="https://img.shields.io/badge/Release-v2.0.2-brightgreen" alt="Release" /></a>
   <a href="https://img.shields.io/badge/Runtime-Pure%20.mjs%20(0%20deps)-orange"><img src="https://img.shields.io/badge/Runtime-Pure%20.mjs%20(0%20deps)-orange" alt="Zero Dependencies" /></a>
   <a href="https://img.shields.io/badge/Tests-252%20Passed-success"><img src="https://img.shields.io/badge/Tests-252%20Passed-success" alt="Tests" /></a>
 </p>
@@ -34,7 +34,7 @@
 ## Installation & Setup
 
 ### 1. Install from VSIX
-1. Download `fc-format-v5-vscode-2.0.1.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases).
+1. Download `fc-format-v5-vscode-2.0.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases).
 2. In VS Code, go to **Extensions** (`Ctrl+Shift+X`).
 3. Click the **`...`** (Views and More Actions) menu in the top-right corner.
 4. Select **Install from VSIX...** and pick the downloaded `.vsix` file.

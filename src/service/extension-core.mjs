@@ -43,6 +43,7 @@ import { collectStdlibDirs, editorGenDirForProject, isDirectory, readCorePath } 
 
 const PERSIST_DEBOUNCE_MS = 1000;
 const WARMUP_YIELD_EVERY = 15;
+const WORKSPACE_SCAN_TTL_MS = 30000;
 
 /** Stdlib dirs are discovered once (readdir is not free). */
 let cachedStdlibDirs = null;
@@ -88,6 +89,7 @@ export function createExtensionCore(options = {}) {
     : null;
   let restoreAttempted = false;
   let persistTimer = null;
+  const scannedRoots = new Map(); // root -> last completed scan timestamp
 
   const readSourceOrNull = (p) => {
     try {
@@ -218,6 +220,7 @@ export function createExtensionCore(options = {}) {
         await new Promise((resolvePromise) => setImmediate(resolvePromise));
       }
     }
+    scannedRoots.set(startPath, Date.now());
     return true;
   };
 
@@ -229,6 +232,7 @@ export function createExtensionCore(options = {}) {
       if (isCancelled()) return false;
       indexOneFile(file);
     }
+    scannedRoots.set(startPath, Date.now());
     return true;
   };
 
@@ -311,8 +315,11 @@ export function createExtensionCore(options = {}) {
 
     searchWorkspaceSymbols(startPath, query, maxResults = 50, cancellation = null) {
       const { signal } = asCancellation(cancellation);
-      const completed = indexWorkspaceSync(startPath, cancellation);
-      if (!completed) return [];
+      const lastScan = scannedRoots.get(startPath) ?? 0;
+      if (Date.now() - lastScan > WORKSPACE_SCAN_TTL_MS) {
+        const completed = indexWorkspaceSync(startPath, cancellation);
+        if (!completed) return [];
+      }
       return searchWorkspaceSymbols(index, query, { maxResults, signal });
     },
 
@@ -340,6 +347,8 @@ export function createExtensionCore(options = {}) {
 
     clearIndexCache() {
       index.clear();
+      scannedRoots.clear();
+      restoreAttempted = false;
     },
   };
 }
