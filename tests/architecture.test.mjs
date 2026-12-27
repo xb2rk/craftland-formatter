@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const root = new URL("../src", import.meta.url);
-const rootPath = resolve(root.pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+const rootPath = fileURLToPath(new URL("../src", import.meta.url));
 
 function collectMjs(directory) {
   const files = [];
