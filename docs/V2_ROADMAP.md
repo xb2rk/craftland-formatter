@@ -197,9 +197,20 @@ headers); pragmas/ignore; range formatting giữ qua core edits.
 
 Acceptance:
 
-- [ ] Golden + idempotent tests theo §12 xanh; token/comment identity trên corpus.
-- [ ] `format(format(x)) == format(x)` gồm cả switch và default-param.
-- [ ] Bench printer trong ngưỡng đã ghi (regression >5% phải có lý do trong commit).
+- [x] Golden + idempotent tests theo §12 xanh; token/comment identity trên corpus — commit `7449da0`
+      (`npm run test:v2` 64/64 gồm corpus 372 file format idempotent). Self-check trong
+      `formatSource` bắt buộc output reparse được và giữ nguyên token stream
+      (trừ trailing-comma theo contract §12.5, đã lọc trong `stableTokens`).
+- [x] `format(format(x)) == format(x)` gồm cả switch và default-param (golden §12.5
+      bare/value wrap, switch canonical, default-param `a int = 255`).
+- [x] Bench trong ngưỡng: corpus 372 file, median 3 reps — lex 0.94×, parse 0.91×,
+      format +14% mẫu đầu và +4.1% mẫu lặp (ngưỡng ≤15% kèm lý do: printer bản đầu
+      còn chi phí cấp phát; các tối ưu đã đo gồm binary-search parts, lex một lần
+      truyền vào parser, flat-width walker thay render chuỗi, ASCII fast-path lexer,
+      bỏ slice trong validate). Follow-up tối ưu printer ghi nhận ở Phase 9 nếu cần.
+- [x] Char literals gom về `core/chars.mjs` (LF/CR/CRLF/BOM/backtick/quotes +
+      line-break helpers + hằng số surrogate/tab đặt tên trong `doc.mjs`);
+      grep `\\n|\\r` trong `src-v2` chỉ còn định nghĩa tại `chars.mjs`.
 
 ## Phase 7 — P4 Resolve dùng chung + Symbols/indexer tăng tiến
 
