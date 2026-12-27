@@ -165,7 +165,7 @@ export function lexSource(source) {
     const char = source[offset];
 
     if (char === UTF8_BOM) {
-      error("unexpected-bom", "UTF-8 BOM is not accepted by FC grammar 1.11.0", offset + 1);
+      error("unexpected-bom", "UTF-8 BOM is not accepted by the FC grammar", offset + 1);
       continue;
     }
 

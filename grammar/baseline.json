@@ -1,9 +1,9 @@
 {
   "extension": "craftlandstudio.ffugclanguage",
-  "version": "1.11.1",
+  "version": "1.12.0",
   "artifact": "dist/server_syntax.js",
-  "sha256": "637270189c05ed16229b41884440d64d8890917be9d94faf54d224bbeb1579f8",
-  "parserRuleCount": 124,
+  "sha256": "ff9fb9762d1e35ed29d0d93ef79e80785e74aa76f442313c0db2b740a1f17926",
+  "parserRuleCount": 126,
   "entries": {
     "fcg": "graphFile",
     "fcc": "headerFile"

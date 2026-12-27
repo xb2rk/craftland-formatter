@@ -22,9 +22,9 @@
   ],
   "badges": [
     {
-      "url": "https://img.shields.io/badge/FC%20Grammar-1.11.0-blue",
+      "url": "https://img.shields.io/badge/FC%20Grammar-1.12.0-blue",
       "href": "https://github.com",
-      "description": "FC Grammar 1.11.0"
+      "description": "FC Grammar 1.12.0"
     },
     {
       "url": "https://img.shields.io/badge/Dependencies-0%20runtime-brightgreen",

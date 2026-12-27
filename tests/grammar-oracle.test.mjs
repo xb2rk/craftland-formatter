@@ -10,10 +10,12 @@ const importLine = 'import "StdLibrary.fcc" as StdLibrary\n';
 
 test("loads exactly the pinned parser inventory", () => {
   const metadata = grammarMetadata();
-  assert.equal(metadata.baseline.version, "1.11.1");
-  assert.equal(metadata.ruleNames.length, 124);
+  assert.equal(metadata.baseline.version, "1.12.0");
+  assert.equal(metadata.ruleNames.length, 126);
   assert.equal(metadata.ruleNames[44], "graphFile");
-  assert.equal(metadata.ruleNames[123], "eos");
+  assert.equal(metadata.ruleNames[71], "switchStmt");
+  assert.equal(metadata.ruleNames[72], "switchClause");
+  assert.equal(metadata.ruleNames[125], "eos");
   assert.equal(loadExtensionOracle().sha256, metadata.baseline.sha256);
 });
 
@@ -79,5 +81,5 @@ test("rare fixtures reach the five rules absent from the sampled corpora", () =>
       exercised.add(index);
     }
   }
-  assert.deepEqual([...exercised].sort((a, b) => a - b), [5, 24, 43, 56, 87]);
+  assert.deepEqual([...exercised].sort((a, b) => a - b), [5, 24, 43, 56, 89]);
 });

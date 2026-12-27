@@ -1,6 +1,6 @@
 /**
- * Generated token spellings from Craftland 1.11.0.
- * Bundle SHA-256: fbfe4b87158096a84a9978cb54552b8fe33e24e561807ebee5f2f085463f9367
+ * Generated token spellings from Craftland extension 1.12.0.
+ * Bundle SHA-256: ff9fb9762d1e35ed29d0d93ef79e80785e74aa76f442313c0db2b740a1f17926
  * Regenerate with node scripts/gen-lexicon.mjs.
  */
 export const KEYWORDS = Object.freeze({
@@ -19,6 +19,7 @@ export const KEYWORDS = Object.freeze({
   "component": "COMPONENT",
   "continue": "CONTINUE",
   "declare": "DECLARE",
+  "default": "DEFAULT",
   "define": "DEFINE",
   "element": "ELEMENT",
   "else": "ELSE",

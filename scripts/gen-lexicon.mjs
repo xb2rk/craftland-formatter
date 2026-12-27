@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadExtensionOracle } from "../src/grammar/extension-oracle.mjs";
 
-const { FCGLexer, sha256 } = loadExtensionOracle();
+const { FCGLexer, baseline, sha256 } = loadExtensionOracle();
 const keywords = {};
 const punctuation = {};
 
@@ -40,7 +40,7 @@ const sortedPunctuation = Object.entries(punctuation).sort(
 
 const output = [
   "/**",
-  " * Generated token spellings from Craftland 1.11.0.",
+  " * Generated token spellings from Craftland extension " + baseline.version + ".",
   " * Bundle SHA-256: " + sha256,
   " * Regenerate with node scripts/gen-lexicon.mjs.",
   " */",

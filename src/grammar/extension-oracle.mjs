@@ -1,5 +1,5 @@
 /**
- * Development-only oracle for the pinned Craftland Studio 1.11.0 syntax bundle.
+ * Development-only oracle for the pinned Craftland Studio syntax bundle.
  *
  * The bundle's normal entry starts a language server. This module replaces only
  * that entry in memory and exposes its generated ANTLR classes for tests. The
@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 const baseline = JSON.parse(readFileSync(new URL("../../grammar/baseline.json", import.meta.url), "utf8"));
 const cache = new Map();
 
-/** Webpack module ID for the entry chunk in Craftland extension bundle 1.11.0. */
+/** Webpack module ID for the entry chunk in the pinned Craftland extension bundle. */
 const WEBPACK_ENTRY_MODULE_ID = 8762;
 
 /** ANTLR EOF token type indicator (-1). */

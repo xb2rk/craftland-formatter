@@ -457,7 +457,7 @@ class StructuralParser {
     }
 
     if (head?.text === "switch") {
-      this.fail("unsupported-switch", "switch is not part of FC grammar 1.11.0.");
+      this.fail("unsupported-switch", "switch statements are not supported by this formatter version yet.");
     }
 
     if (head && (INVALID_STATEMENT_START.has(head.text) || /_LIT$/.test(head.kind))) {

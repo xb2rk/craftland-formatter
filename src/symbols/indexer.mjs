@@ -408,14 +408,39 @@ export function resolveImportPath(currentFilePath, rawImportPath) {
 
   const home = process.env.USERPROFILE || process.env.HOME || "";
   if (home) {
-    const candidateFolders = [
-      "craftlandstudio.ffugclanguage-1.11.1",
-      "craftlandstudio.ffugclanguage-1.11.0",
-    ];
+    // Any installed Craftland extension version, newest first: the pinned
+    // grammar baseline moves independently of this runtime fallback.
+    const folderPrefix = "craftlandstudio.ffugclanguage-";
+    const extensionDirs = [];
 
-    for (const folder of candidateFolders) {
-      const stdLibDir = path.join(home, ".vscode", "extensions", folder, "library", "release");
-      const candidate = path.resolve(stdLibDir, path.basename(rawImportPath));
+    for (const editor of [".vscode", ".vscode-insiders"]) {
+      const extensionsRoot = path.join(home, editor, "extensions");
+      let entries = [];
+      try {
+        entries = fs.readdirSync(extensionsRoot, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory() && entry.name.startsWith(folderPrefix)) {
+          extensionDirs.push(path.join(extensionsRoot, entry.name));
+        }
+      }
+    }
+
+    const byVersionDesc = (a, b) => {
+      const pa = path.basename(a).slice(folderPrefix.length).split(".").map(Number);
+      const pb = path.basename(b).slice(folderPrefix.length).split(".").map(Number);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const diff = (pb[i] || 0) - (pa[i] || 0);
+        if (diff) return diff;
+      }
+      return 0;
+    };
+    extensionDirs.sort(byVersionDesc);
+
+    for (const extensionDir of extensionDirs) {
+      const candidate = path.resolve(extensionDir, "library", "release", path.basename(rawImportPath));
       if (fs.existsSync(candidate)) {
         return candidate;
       }

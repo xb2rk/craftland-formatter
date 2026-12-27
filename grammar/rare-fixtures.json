@@ -21,6 +21,6 @@
     "name": "anonymous function assignment",
     "kind": "fcg",
     "source": "import \"StdLibrary.fcc\" as StdLibrary\ngraph Demo {\n  func Run() {\n    callback = func() {}\n  }\n}\n",
-    "expectedRuleIndices": [56, 87]
+    "expectedRuleIndices": [56, 89]
   }
 ]

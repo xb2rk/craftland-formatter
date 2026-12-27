@@ -28,7 +28,7 @@ const cases = [
   ["start call", withStatement("start Action(\n  1,\n  2,\n)"), true],
   ["return call closes beside last argument", withMember("func Sum(a int,b int) int { return a+b }\n func Run() int { return Sum(\n  1,\n  2) }"), true],
   ["return call closing line alone", withMember("func Sum(a int,b int) int { return a+b }\n func Run() int { return Sum(\n  1,\n  2\n ) }"), false],
-  ["switch is absent from 1.11.0", withStatement("switch 1 {}"), false],
+  ["switch empty body accepted by 1.12.0 grammar", withStatement("switch 1 {}"), true],
 ];
 
 test("collection, control-flow, and call-role grammar matrix", async (t) => {
