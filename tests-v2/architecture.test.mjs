@@ -17,7 +17,7 @@ function collectMjs(directory) {
 }
 
 const allFiles = collectMjs(rootPath);
-const purePackages = ["lex", "config", "syntax", "core"];
+const purePackages = ["lex", "config", "syntax", "core", "resolve", "symbols", "graphify"];
 
 /** Imports a pure package may make, by package segment under src-v2/. */
 const ALLOWED = {
@@ -25,6 +25,9 @@ const ALLOWED = {
   config: new Set(["config"]),
   core: new Set(["core"]),
   syntax: new Set(["syntax", "lex", "core"]),
+  resolve: new Set(["resolve", "lex", "core", "syntax"]),
+  symbols: new Set(["symbols", "resolve", "lex", "core", "syntax"]),
+  graphify: new Set(["graphify", "resolve", "symbols"]),
 };
 
 function packageOf(file) {
@@ -34,8 +37,11 @@ function packageOf(file) {
 
 function importSpecifiers(source) {
   const specifiers = [];
-  for (const match of source.matchAll(/(?:from\s+|import\s+)["']([^"']+)["']/g)) {
-    specifiers.push(match[1]);
+  // Anchored to statement position so template literals like
+  // `import "${path}"` in user-facing strings are not mistaken for imports.
+  const pattern = /^\s*(?:import|export)\s[^;\n]*?\bfrom\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']/gm;
+  for (const match of source.matchAll(pattern)) {
+    specifiers.push(match[1] ?? match[2]);
   }
   return specifiers;
 }
@@ -44,6 +50,7 @@ test("pure core packages contain no IO, env or process access", () => {
   const banned = [/node:fs/, /node:child_process/, /node:os/, /process\.env/];
   const offenders = [];
   for (const file of allFiles) {
+    if (!purePackages.includes(packageOf(file))) continue;
     const source = readFileSync(file, "utf8");
     for (const pattern of banned) {
       if (pattern.test(source)) offenders.push(relative(rootPath, file) + " matches " + pattern);
@@ -60,7 +67,11 @@ test("pure packages only import relatively and only inward", () => {
     const source = readFileSync(file, "utf8");
     for (const specifier of importSpecifiers(source)) {
       if (!specifier.startsWith(".")) {
-        violations.push(relative(rootPath, file) + " imports non-relative " + specifier);
+        // node: builtins are allowed (e.g. node:crypto for content hashes);
+        // third-party specifiers are not — the core stays dependency-free.
+        if (!specifier.startsWith("node:")) {
+          violations.push(relative(rootPath, file) + " imports non-relative " + specifier);
+        }
         continue;
       }
       const target = resolve(join(file, ".."), specifier);
