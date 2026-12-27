@@ -52,7 +52,8 @@ const rendered = JSON.stringify(registry, null, 2) + "\n";
 
 if (process.argv.includes("--check")) {
   const current = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : "";
-  if (current !== rendered) {
+  const norm = (s) => s.replace(/\r\n/g, "\n");
+  if (norm(current) !== norm(rendered)) {
     console.error(`Registry drift: ${outPath} is stale. Run: node scripts/gen-lint-registry.mjs`);
     process.exit(1);
   }

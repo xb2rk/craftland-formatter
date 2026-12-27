@@ -62,7 +62,9 @@ const output = [
 const path = new URL("../src/lex/lexicon.generated.mjs", import.meta.url);
 
 if (process.argv.includes("--check")) {
-  if (readFileSync(path, "utf8") !== output) {
+  const current = readFileSync(path, "utf8");
+  const norm = (s) => s.replace(/\r\n/g, "\n");
+  if (norm(current) !== norm(output)) {
     throw new Error("Generated lexicon is stale; run node scripts/gen-lexicon.mjs");
   }
   console.log("Generated lexicon is current.");
