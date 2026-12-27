@@ -1,55 +1,31 @@
 /**
- * @fileoverview Lint rule: no-unreachable-code
- *
- * Disallows unreachable code after return, break, and continue statements.
- * Code following an unconditional jump will never execute and is often dead
- * code or a logic mistake (such as cleanup/destroy functions never being called).
- *
- * @see {@link import("../../types/lint.js").LintRule}
+ * @fileoverview no-unreachable-code (Tier B, warn): statements after an
+ * unconditional return/break/continue in the same block never execute.
  */
 
-const TERMINAL_KEYWORDS = new Set(["return", "break", "continue"]);
+const TERMINAL_KINDS = new Set(["ReturnStatement", "BreakStatement", "ContinueStatement"]);
 
-/**
- * Finds the first syntax token inside a node's span.
- * @param {readonly import("../../types/ast.js").Token[]} tokens
- * @param {import("../../types/ast.js").SyntaxNode} node
- * @returns {import("../../types/ast.js").Token | undefined}
- */
-function getFirstSyntaxToken(tokens, node) {
-  for (const token of tokens) {
-    if (token.start >= node.start && token.end <= node.end && token.channel === "syntax") {
-      return token;
-    }
-    if (token.start > node.end) break;
-  }
-  return undefined;
-}
-
-/** @type {import("../../types/lint.js").LintRule} */
+/** @type {import("../engine.mjs").LintRule} */
 export const noUnreachableCode = {
   id: "no-unreachable-code",
   description: "Disallow unreachable code following return, break, or continue statements.",
   defaultSeverity: "warn",
-  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible", stockCode: null },
 
   create(context) {
     return {
       CodeBlock(node) {
         const statements = node.children ?? [];
-
-        for (let i = 0; i < statements.length - 1; i++) {
+        for (let i = 0; i < statements.length - 1; i += 1) {
           const stmt = statements[i];
-          const firstToken = getFirstSyntaxToken(context.tokens, stmt);
-
-          if (firstToken && TERMINAL_KEYWORDS.has(firstToken.text)) {
-            const unreachableStmt = statements[i + 1];
-            context.report({
-              node: unreachableStmt,
-              message: `Unreachable code after '${firstToken.text}'.`,
-            });
-            break;
-          }
+          if (!TERMINAL_KINDS.has(stmt.kind)) continue;
+          const keyword = stmt.kind === "ReturnStatement" ? "return"
+            : stmt.kind === "BreakStatement" ? "break" : "continue";
+          context.report({
+            node: statements[i + 1],
+            message: `Unreachable code after '${keyword}'.`,
+          });
+          break;
         }
       },
     };

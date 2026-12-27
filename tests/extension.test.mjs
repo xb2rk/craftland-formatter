@@ -8,23 +8,10 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { copyExtensionRuntime } from "../scripts/build-extension.mjs";
-import { resolveConfig } from "../src/config.mjs";
-import { computeLineHunks } from "../src/diff.mjs";
-import { formatConfiguredSource } from "../src/service.mjs";
+import { resolveConfig } from "../src/service/config.mjs";
+import { formatConfiguredSource } from "../src/service/format-service.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
-import { organizeImports } from "../src/imports.mjs";
-import { extractSymbols, extractFoldingRanges } from "../src/symbols/extractor.mjs";
-import {
-  getFileIndex,
-  getMemberCompletions,
-  getLocalCompletions,
-  findDefinition,
-  clearIndexCache,
-  getFoldingRanges,
-  getDocumentLinks,
-  getSignatureHelp,
-  searchWorkspaceSymbols,
-} from "../src/symbols/indexer.mjs";
+import { createExtensionCore } from "../src/service/extension-core.mjs";
 
 const require = createRequire(import.meta.url);
 const { createExtension, editorEdits, minimalEdit, rangeEdits } = require("../extension/src/extension.cjs");
@@ -360,11 +347,7 @@ function fakeVscode(document, customCore = null) {
     },
   };
   const context = { subscriptions: [] };
-  const core = customCore ?? {
-    formatConfiguredSource, resolveConfig, parseSource, computeLineHunks, organizeImports,
-    extractSymbols, getFileIndex, getMemberCompletions, getLocalCompletions, findDefinition, clearIndexCache,
-    extractFoldingRanges, getFoldingRanges, getDocumentLinks, getSignatureHelp, searchWorkspaceSymbols,
-  };
+  const core = customCore ?? createExtensionCore();
   const instance = createExtension(vscode, core, context, { diagnosticDelayMs: 10 });
 
   return {
@@ -383,14 +366,14 @@ test("extension build copies runtime, schema and user docs without the developme
   const target = join(directory, "dist");
   const files = copyExtensionRuntime(target);
 
-  assert.equal(files.length, 36);
+  assert.equal(files.length, 70);
   assert.equal(fs.existsSync(join(target, "core", "symbols", "extractor.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "symbols", "indexer.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "diff.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "cache.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "layout", "collection-alignment.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "layout", "declaration-alignment.mjs")), true);
-  assert.equal(fs.existsSync(join(target, "core", "layout", "logical-chain.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "symbols", "query.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "service", "extension-core.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "service", "diff.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "service", "cache.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "format", "core.mjs")), true);
+  assert.equal(fs.existsSync(join(target, "core", "lint", "engine.mjs")), true);
   assert.equal(fs.readFileSync(join(target, "fcfmt.schema.json"), "utf8"),
     fs.readFileSync(new URL("../schema.json", import.meta.url), "utf8"));
   assert.deepEqual(extensionPackage.contributes.jsonValidation,
@@ -400,11 +383,11 @@ test("extension build copies runtime, schema and user docs without the developme
   assert.equal(fs.existsSync(join(target, "docs", "CHANGELOG.md")), true);
   assert.equal(files.some((file) => file.includes("grammar") || file.includes("oracle")), false);
   assert.equal(fs.existsSync(join(target, "core", "grammar")), false);
-  assert.equal(fs.existsSync(join(target, "core", "cli.mjs")), false);
+  assert.equal(fs.existsSync(join(target, "core", "service", "cli.mjs")), false);
 
-  const packed = await import(pathToFileURL(join(target, "core", "service.mjs")).href);
+  const packed = await import(pathToFileURL(join(target, "core", "service", "extension-core.mjs")).href);
   const file = join(directory, "Demo.fcg");
-  assert.equal(packed.formatConfiguredSource(compact, file).output,
+  assert.equal(packed.createExtensionCore().formatConfiguredSource(compact, file).output,
     formatConfiguredSource(compact, file).output);
 
   const builtAdapter = require(join(target, "extension.cjs"));
@@ -565,7 +548,7 @@ test("editor preserves parameters and collection sections while wrapping long ex
 test("syntax and config diagnostics suppress edits; ignored files are skipped", () => fixture(async (directory) => {
   const file = join(directory, "Demo.fcg");
   const document = documentAt(file,
-    'import "StdLibrary.fcc" as StdLibrary\ngraph Demo{func Noop(){switch x{}}}');
+    'import "StdLibrary.fcc" as StdLibrary\ngraph Demo{func Noop(){a + = b}}');
   const editor = fakeVscode(document);
 
   try {
@@ -596,7 +579,7 @@ test("invalid operator diagnostics refuse editor edits and preserve unsaved sour
       const original = compact.replace("func Noop(){}", "func Noop(){" + body + "}");
       document.text = original;
       editor.instance.refreshDiagnostics(document);
-      assert.equal(editor.state.diagnostics.get(document.uri.toString())[0].source, "FC Format v5");
+      assert.equal(editor.state.diagnostics.get(document.uri.toString())[0].source, "FC Format");
       assert.deepEqual(editor.state.formattingProvider.provideDocumentFormattingEdits(document), []);
       await editor.state.commands.get("fcfmt.formatDocument")();
       assert.equal(document.getText(), original);

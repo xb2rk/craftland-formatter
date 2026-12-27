@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { FormatCache, hashConfigLeaves, hashContent } from "../src/cache.mjs";
+import { FormatCache, hashConfigLeaves, hashContent } from "../src/service/cache.mjs";
 
 const cliScript = fileURLToPath(new URL("../bin/fcfmt.mjs", import.meta.url));
 

@@ -1,3 +1,0 @@
-// Hermetic stand-in for the foundational StdLibrary, used by checker
-// tests so foundational scope resolves without a Studio install.
-define UUID : object

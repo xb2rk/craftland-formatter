@@ -1,62 +1,45 @@
 /**
- * @fileoverview Checker rule: call-arity
- *
- * Flags calls whose argument count disagrees with the resolved
- * signature (qualified `Alias.Func(...)` via imported files, bare calls
- * to functions declared in this file or imported unqualified). The
- * compiler rejects these (Error_ArgsCountMissMatch, probe-verified
- * 2026-12-12).
- *
- * Tier A (error): promoted after the differential probe passed
- * (scripts/probe-lint-vs-compiler.mjs, wrong-arity case) AND a
- * whole-tree run on the host project produced zero findings —
- * signature strings from the extractor were validated against both.
- * Parameter defaults widen the accepted range to
- * required..total; only confident parses (balanced top-level commas,
- * no "...") are compared, everything else is skipped silently.
+ * @fileoverview call-arity (Tier A, error): argument counts must match the
+ * resolved signature, defaults widening the accepted range
+ * (Error_ArgsCountMissMatch). Also rejects generic-call syntax
+ * `Name<Type>(...)` (Error_CallFuncByInvalidFuncExp). Only confident
+ * parses are judged; everything else is skipped silently.
  */
 
-import { importedScope, ownFlatSymbols, signatureParamRange, syntaxTokens } from "../scope.mjs";
+import {
+  importedScope,
+  ownFlatSymbols,
+  signatureParamRange,
+} from "../scope.mjs";
 
-const NON_CALL_HEADS = new Set([
-  "if", "while", "for", "return", "func", "event", "var", "switch",
-]);
+const NON_CALL_HEADS = new Set(["if", "while", "for", "return", "func", "event", "var", "switch"]);
 
 /**
- * Count arguments in a parenthesised token list starting at tokens[i] === "(".
- * @param {readonly any[]} tokens syntax tokens
- * @param {number} i index of "("
- * @returns {number} argument count, or -1 when unbalanced
+ * Count arguments in the parenthesised list at tokens[i] === "(".
+ * @returns {{ count: number, starts: number[] }} count -1 when unbalanced.
  */
 function scanCallArgs(tokens, i) {
   let depth = 0;
   let angleDepth = 0;
-  let commas = 0;
   let sawToken = false;
   let expectingArg = false;
   const starts = [];
-  for (let j = i; j < tokens.length; j++) {
+  for (let j = i; j < tokens.length; j += 1) {
     const text = tokens[j].text;
     const prev = tokens[j - 1];
-    // Generic angle brackets are written adjacently (`Map<int, int>`):
-    // only an adjacent '<' after an identifier opens a type argument
-    // list, so comparison `a < b` (spaced) never inflates the count.
-    if (text === "<" && prev && prev.end === tokens[j].start) angleDepth++;
-    else if (text === ">" && angleDepth > 0 && prev && prev.end === tokens[j].start) angleDepth--;
+    if (text === "<" && prev && prev.end === tokens[j].start) angleDepth += 1;
+    else if (text === ">" && angleDepth > 0 && prev && prev.end === tokens[j].start) angleDepth -= 1;
     if (text === "(" || text === "[" || text === "{") {
-      depth++;
+      depth += 1;
       if (j === i) expectingArg = true;
     } else if (text === ")" || text === "]" || text === "}") {
-      depth--;
+      depth -= 1;
       if (depth === 0) {
         if (!sawToken) return { count: 0, starts };
-        // Trailing comma (`f(a, b,)`) is legal FC: it does not start
-        // another argument, so starts.length already equals the count.
         return { count: starts.length, starts };
       }
       if (depth < 0) return { count: -1, starts };
     } else if (text === "," && depth === 1 && angleDepth === 0) {
-      commas++;
       expectingArg = true;
     }
     if (j > i && depth >= 1) {
@@ -70,22 +53,21 @@ function scanCallArgs(tokens, i) {
   return { count: -1, starts };
 }
 
-/** @type {import("../../types/lint.js").LintRule} */
+/** @type {import("../engine.mjs").LintRule} */
 export const callArity = {
   id: "call-arity",
   description: "Disallow calls whose argument count does not match the resolved signature.",
   defaultSeverity: "error",
-  meta: { category: "correctness", tier: "A", officialOverlap: "possible" },
+  meta: { category: "correctness", tier: "A", officialOverlap: "possible", stockCode: "Error_ArgsCountMissMatch" },
 
   create(context) {
     return {
       File() {
         if (!context.filePath) return;
-        const tokens = syntaxTokens(context);
+        const tokens = context.syntax;
         const scope = importedScope(context);
         if (scope.unresolvedImports.length > 0) return;
 
-        // Bare-name signatures: own declarations + unqualified imports.
         const bareSignatures = new Map();
         for (const [name, symbol] of ownFlatSymbols(context)) {
           if ((symbol.kind === "Function" || symbol.kind === "EventListener") && symbol.signature) {
@@ -97,12 +79,11 @@ export const callArity = {
           if (!bareSignatures.has(bare)) bareSignatures.set(bare, signature.params);
         }
 
-        const checkCall = (nameToken, paramsString, openParenGlobalIdx) => {
+        const checkCall = (nameToken, paramsString, openParenIdx) => {
           if (!paramsString || paramsString.includes("...")) return;
           const range = signatureParamRange(paramsString);
           if (!range) return;
-          const scanned = scanCallArgs(tokens, openParenGlobalIdx);
-          const actual = scanned.count;
+          const actual = scanCallArgs(tokens, openParenIdx).count;
           if (actual < 0) return;
           if (actual < range.required || actual > range.total) {
             const expects = range.required === range.total
@@ -112,30 +93,22 @@ export const callArity = {
               token: nameToken,
               message: `Call to '${nameToken.text}' ${expects}, got ${actual}.`,
             });
-            return;
           }
         };
 
-        for (let i = 0; i < tokens.length; i++) {
+        for (let i = 0; i < tokens.length; i += 1) {
           const tok = tokens[i];
           if (tok.kind !== "IDENTIFIER") continue;
-          // Generic-call syntax `Name<Type>(...)`: the compiler rejects
-          // it (Error_CallFuncByInvalidFuncExp — stable across repeated
-          // probes 2026-12-12). Only a '<' glued to the callee name opens
-          // a type-argument group, so spaced comparisons never match;
-          // `entity<T>.Method(...)` is unaffected ('.' follows '>').
+
           if (tokens[i + 1]?.text === "<" && tok.end === tokens[i + 1].start) {
             let angle = 0;
             let closeAngle = -1;
-            for (let j = i + 1; j < tokens.length; j++) {
+            for (let j = i + 1; j < tokens.length; j += 1) {
               const t = tokens[j].text;
-              if (t === "<") angle++;
+              if (t === "<") angle += 1;
               else if (t === ">") {
-                angle--;
+                angle -= 1;
                 if (angle === 0) { closeAngle = j; break; }
-              } else if (t === ">>") {
-                angle -= 2;
-                if (angle <= 0) { closeAngle = j; break; }
               }
             }
             if (closeAngle > 0 && tokens[closeAngle + 1]?.text === "(") {
@@ -146,17 +119,14 @@ export const callArity = {
               continue;
             }
           }
-          // Qualified call: Alias.Func(...)
+
           if (tokens[i + 1]?.text === "." && tokens[i + 2]?.kind === "IDENTIFIER" && tokens[i + 3]?.text === "(") {
             const signature = scope.signatures.get(`${tok.text}.${tokens[i + 2].text}`);
             if (signature) checkCall(tokens[i + 2], signature.params, i + 3);
             continue;
           }
-          // Bare call: Func(...) not preceded by '.' and not a control head.
           if (tokens[i + 1]?.text !== "(") continue;
           if (i > 0 && tokens[i - 1].text === ".") continue;
-          // Declaration headers (`func Name(...)`, `event Name(...)`) are
-          // not calls — identified by the keyword immediately before.
           if (i > 0 && (tokens[i - 1].text === "func" || tokens[i - 1].text === "event")) continue;
           if (NON_CALL_HEADS.has(tok.text)) continue;
           const params = bareSignatures.get(tok.text);

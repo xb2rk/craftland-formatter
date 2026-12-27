@@ -49,7 +49,7 @@ const output = [
   "",
 ].join("\n");
 
-const path = new URL("../src-v2/lex/lexicon.generated.mjs", import.meta.url);
+const path = new URL("../src/lex/lexicon.generated.mjs", import.meta.url);
 
 if (process.argv.includes("--check")) {
   if (readFileSync(path, "utf8") !== output) {

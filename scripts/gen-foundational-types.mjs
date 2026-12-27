@@ -19,8 +19,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFileUnit } from "../src-v2/resolve/project.mjs";
-import { extractSymbols, flattenSymbols } from "../src-v2/symbols/extractor.mjs";
+import { createFileUnit } from "../src/resolve/project.mjs";
+import { extractSymbols, flattenSymbols } from "../src/symbols/extractor.mjs";
 
 const TYPE_KINDS = new Set(["Tuple", "Component", "Enum", "Graph", "Define", "Alias"]);
 
@@ -65,7 +65,7 @@ for (const extra of SUPPLEMENTARY_BUILTIN_TYPES) {
 }
 names.sort();
 
-const outPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src-v2", "resolve", "foundational.generated.mjs");
+const outPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "resolve", "foundational.generated.mjs");
 const body = `/**
  * @fileoverview Foundational type names from StdLibrary.fcc.
  *

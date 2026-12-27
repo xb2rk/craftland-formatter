@@ -1,24 +1,8 @@
 /**
- * @fileoverview Checker rule: inferred-type-mismatch (Tier B)
- *
- * Typed-expression counterpart of type-mismatch: where the Tier A
- * rule judges only literal values, this rule evaluates non-literal
- * expressions (identifiers, member access, calls, binary ops) with
- * inferExprType and compares the inferred type against the declared
- * variable/field/element/parameter type. The compiler rejects the
- * proven mismatches in this class (AssignmentTypeNotMatch family,
- * differential-probe-verified 2026-12-12), but token-span inference
- * cannot see every FC idiom (partial graphs, coercions), so this
- * rule stays warn-only until whole-tree precision is proven.
- *
- * Deliberately silent on: return statements (compiler accepts any
- * returned type — probe-verified), comparisons, and any expression
- * whose type cannot be inferred
- * confidently. The only assignment leniency the compiler shows is
- * numeric→string coercion, encoded in typesCompatible below;
- * mismatched reads (plain var, member, index, call result) ARE
- * rejected by the compiler in decl/assign/call-arg positions
- * (probes 8+10, 2026-12-12).
+ * @fileoverview inferred-type-mismatch (Tier B, warn): non-literal
+ * expressions judged by token-span inference against declared types.
+ * Deliberately silent on returns, comparisons, and anything inference
+ * cannot prove. Compiler parity family: Error_AssignmentTypeNotMatch.
  */
 
 import {
@@ -36,36 +20,36 @@ import {
   resolveTargetChain,
   signatureParamType,
   splitTopLevelParamsString,
-  syntaxTokens,
   tokensInRange,
 } from "../scope.mjs";
 
 const SCALAR_TYPES = new Set(["int", "int64", "float", "string", "bool", "LocString"]);
 
-/**
- * @param {string} expected
- * @param {string | null} actual
- */
 function typesCompatible(expected, actual) {
   if (!actual) return true;
   if (expected === "Number") return actual === "int" || actual === "float" || actual === "Number";
   if (!SCALAR_TYPES.has(expected)) return true;
-  const kindOf = (t) => (t === "int" || t === "int64" ? "int" : t === "float" ? "float" : t === "string" || t === "LocString" ? "string" : t === "bool" ? "bool" : null);
+  const kindOf = (t) =>
+    t === "int" || t === "int64" ? "int"
+    : t === "float" ? "float"
+    : t === "string" || t === "LocString" ? "string"
+    : t === "bool" ? "bool"
+    : null;
   const expectedKind = kindOf(expected);
   const actualKind = kindOf(actual);
   if (!expectedKind || !actualKind) return true;
   return literalCompatible(expectedKind, actualKind);
 }
 
-/** @type {import("../../types/lint.js").LintRule} */
+/** @type {import("../engine.mjs").LintRule} */
 export const inferredTypeMismatch = {
   id: "inferred-type-mismatch",
   description: "Disallow assignments/call arguments whose inferred expression type mismatches the declared type (warn-tier typed inference).",
   defaultSeverity: "warn",
-  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible", stockCode: "Error_AssignmentTypeNotMatch" },
 
   create(context) {
-    const tokens = syntaxTokens(context);
+    const tokens = context.syntax;
     let cachedScope = null;
     const getScope = () => {
       if (cachedScope) return cachedScope;
@@ -75,165 +59,147 @@ export const inferredTypeMismatch = {
       return scope;
     };
 
-    return {
-      Function(node) {
-        const body = (node.children ?? []).find((c) => c.kind === "CodeBlock");
-        if (!body) return;
-        const scope = getScope();
-        // NOTE: unresolved imports do NOT disable this rule — the local
-        // declared-type map still proves local mismatches, and calls
-        // whose signatures cannot be resolved simply yield no opinion.
-        // (Fully silent would hide exactly the local cases CI can prove.)
-        const { declared, ambiguous } = collectFunctionDeclared(tokens, node);
-        const bodyTokens = tokensInRange(tokens, body.start, body.end);
+    const checkFunction = (node) => {
+      const body = node.children.find((c) => c.kind === "CodeBlock");
+      if (!body) return;
+      const scope = getScope();
+      const { declared, ambiguous } = collectFunctionDeclared(tokens, node);
+      const bodyTokens = tokensInRange(tokens, body.start, body.end);
 
-        const signaturesBare = new Map();
-        for (const [name, symbol] of ownFlatSymbols(context)) {
-          if ((symbol.kind === "Function" || symbol.kind === "EventListener") && symbol.signature) {
-            signaturesBare.set(name, symbol.signature);
+      const signaturesBare = new Map();
+      for (const [name, symbol] of ownFlatSymbols(context)) {
+        if ((symbol.kind === "Function" || symbol.kind === "EventListener") && symbol.signature) {
+          signaturesBare.set(name, symbol.signature);
+        }
+      }
+      for (const [key, signatureObj] of scope.signatures) {
+        if (!key.includes(".") && !signaturesBare.has(key)) signaturesBare.set(key, signatureObj);
+      }
+      const env = {
+        declared,
+        memberTypes: scope.memberTypes,
+        signaturesQualified: scope.signatures,
+        signaturesBare,
+      };
+
+      const reportedIssues = new Set();
+      const checkExpr = (expectedType, valueStart, valueEnd, reportToken) => {
+        if (literalKindAt(tokens, valueStart) && valueStart + 1 >= valueEnd) return;
+        if (literalKindAt(tokens, valueStart) && tokens[valueStart]?.text !== "-" && tokens[valueStart + 1] && valueStart + 1 >= valueEnd) return;
+        const inferred = inferExprType(tokens, valueStart, valueEnd, env);
+        const stringTarget = expectedType === "string" || expectedType === "LocString";
+        for (const issue of stringTarget ? [] : inferred.issues) {
+          const key = `${issue.token.start}:${issue.message}`;
+          if (reportedIssues.has(key)) continue;
+          reportedIssues.add(key);
+          context.report({ token: issue.token, message: issue.message });
+        }
+        if (inferred.issues.length > 0 || !expectedType) return;
+        if (!typesCompatible(expectedType, inferred.type)) {
+          context.report({
+            token: reportToken,
+            message: `Type mismatch: expected ${expectedType}, actual ${inferred.type}.`,
+          });
+        }
+      };
+
+      for (let i = 0; i < bodyTokens.length; i += 1) {
+        const tok = bodyTokens[i];
+        const globalIdx = tokens.indexOf(tok);
+
+        if (tok.text === "var" && tokens[globalIdx + 2]?.text === "=") {
+          checkExpr(null, globalIdx + 3, exprEndIndex(tokens, globalIdx + 3), tok);
+          continue;
+        }
+        if (tok.text === "var" && tokens[globalIdx + 3]?.text === "=") {
+          const type = tokens[globalIdx + 2]?.text;
+          if (type) checkExpr(type, globalIdx + 4, exprEndIndex(tokens, globalIdx + 4), tokens[globalIdx + 1]);
+          continue;
+        }
+        if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "=") {
+          const prev = bodyTokens[i - 1];
+          const atBoundary = !prev || prev.text === ";" || prev.text === "{" || prev.text === "}" ||
+            prev.line !== tok.line;
+          if (atBoundary) {
+            const type = declared.get(tok.text);
+            if (type && !ambiguous.has(tok.text)) {
+              checkExpr(type, globalIdx + 2, exprEndIndex(tokens, globalIdx + 2), tok);
+            }
+          }
+          continue;
+        }
+        if (tok.kind === "IDENTIFIER") {
+          const isChainStart = tokens[globalIdx + 1]?.text === "[" ||
+            (tokens[globalIdx + 1]?.text === "." && tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text !== "(");
+          if (isChainStart) {
+            const resolved = resolveTargetChain(tokens, globalIdx + 1, declared.get(tok.text) ?? null, scope.memberTypes);
+            if (resolved && tokens[resolved.nextIdx]?.text === "=") {
+              checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? tok);
+            }
+            continue;
           }
         }
-        for (const [key, signatureObj] of scope.signatures) {
-          if (!key.includes(".") && !signaturesBare.has(key)) signaturesBare.set(key, signatureObj);
-        }
-        const env = {
-          declared,
-          memberTypes: scope.memberTypes,
-          signaturesQualified: scope.signatures,
-          signaturesBare,
-        };
-
-        const reportedIssues = new Set();
-        const checkExpr = (expectedType, valueStart, valueEnd, reportToken, contextMsg) => {
-          // Literal-only values belong to the Tier A rule.
-          if (literalKindAt(tokens, valueStart) && valueStart + 1 >= valueEnd) return;
-          if (literalKindAt(tokens, valueStart) && tokens[valueStart]?.text !== "-" && tokens[valueStart + 1] && valueStart + 1 >= valueEnd) return;
-          const inferred = inferExprType(tokens, valueStart, valueEnd, env);
-          // String-typed targets coerce numeric operands (concat chains
-          // like `cycle + "|" + reroll` assigned to string are legal and
-          // common) — binary issues inside them are not mismatches.
-          const stringTarget = expectedType === "string" || expectedType === "LocString";
-          for (const issue of stringTarget ? [] : inferred.issues) {
-            const key = `${issue.token.start}:${issue.message}`;
-            if (reportedIssues.has(key)) continue;
-            reportedIssues.add(key);
-            context.report({ token: issue.token, message: issue.message });
-          }
-          if (inferred.issues.length > 0 || !expectedType) return;
-          if (!typesCompatible(expectedType, inferred.type)) {
-            context.report({
-              token: reportToken,
-              message: `Type mismatch: expected ${expectedType}, actual ${inferred.type}.`,
-            });
-          }
-          void contextMsg;
-        };
-
-        for (let i = 0; i < bodyTokens.length; i++) {
-          const tok = bodyTokens[i];
-          const globalIdx = tokens.indexOf(tok);
-
-          // var <name> = <typed expr> (inferred declaration: only
-          // internal binary mismatches are judged, no expected type)
-          if (tok.text === "var" && tokens[globalIdx + 2]?.text === "=") {
-            checkExpr(null, globalIdx + 3, exprEndIndex(tokens, globalIdx + 3), tok);
-            continue;
-          }
-          // var <name> <Type> = <typed expr>
-          if (tok.text === "var" && tokens[globalIdx + 3]?.text === "=") {
-            const type = tokens[globalIdx + 2]?.text;
-            if (type) checkExpr(type, globalIdx + 4, exprEndIndex(tokens, globalIdx + 4), tokens[globalIdx + 1]);
-            continue;
-          }
-          // <name> = <typed expr>
-          if (tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "=") {
-            const prev = bodyTokens[i - 1];
-            const atBoundary = !prev || prev.text === ";" || prev.text === "{" || prev.text === "}" ||
-              prev.line !== tok.line;
-            if (atBoundary) {
-              const type = declared.get(tok.text);
-              if (type && !ambiguous.has(tok.text)) {
-                checkExpr(type, globalIdx + 2, exprEndIndex(tokens, globalIdx + 2), tok);
-              }
-            }
-            continue;
-          }
-          // <name>([...]|.<field>)* = <typed expr>: resolve the full
-          // LHS chain to its final type, mirroring the Tier A literal
-          // chain (Map-terminal included — stability probe 11).
-          if (tok.kind === "IDENTIFIER") {
-            const isChainStart = tokens[globalIdx + 1]?.text === "[" ||
-              (tokens[globalIdx + 1]?.text === "." && tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text !== "(");
-            if (isChainStart) {
-              const resolved = resolveTargetChain(tokens, globalIdx + 1, declared.get(tok.text) ?? null, scope.memberTypes);
-              if (resolved && tokens[resolved.nextIdx]?.text === "=") {
-                checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? tok);
-              }
-              continue;
-            }
-          }
-          // <call(...)>([...]|.<field>)* = <typed expr>
-          {
-            const qualifiedCall = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
-              tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
-            const bareCallStart = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
-              !(i > 0 && bodyTokens[i - 1].text === ".");
-            if (qualifiedCall || bareCallStart) {
-              const nameToken = qualifiedCall ? tokens[globalIdx + 2] : tok;
-              const openIdx = qualifiedCall ? globalIdx + 3 : globalIdx + 1;
-              const closeIdx = findMatchingToken(tokens, openIdx, "(", ")");
-              if (closeIdx > 0) {
-                const signatureObj = qualifiedCall
-                  ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
-                  : signaturesBare.get(tok.text);
-                const resolved = signatureObj?.returnType
-                  ? resolveTargetChain(tokens, closeIdx + 1, signatureObj.returnType, scope.memberTypes)
-                  : null;
-                if (resolved && tokens[resolved.nextIdx]?.text === "=") {
-                  checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? nameToken);
-                }
-              }
-            }
-          }
-          // Call arguments with typed (non-literal) expressions.
-          const qualified = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
+        {
+          const qualifiedCall = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
             tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
-          const bare = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
-            !(i > 0 && bodyTokens[i - 1].text === ".") &&
-            !(i > 0 && (bodyTokens[i - 1].text === "func" || bodyTokens[i - 1].text === "event"));
-          if (qualified || bare) {
-            const nameToken = qualified ? tokens[globalIdx + 2] : tok;
-            const openIdx = qualified ? globalIdx + 3 : globalIdx + 1;
-            const signatureObj = qualified
-              ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
-              : signaturesBare.get(tok.text);
-            if (!signatureObj) continue;
-            const ranges = callArgTokenRanges(tokens, openIdx);
-            if (!ranges) continue;
-            const paramTypes = (splitTopLevelParamsString(signatureObj.params) ?? [])
-              .map((part) => signatureParamType(part));
-            ranges.forEach((range, pos) => {
-              const paramType = paramTypes[pos];
-              if (!paramType) return;
-              if (literalKindAt(tokens, range.start) && range.start + 1 >= range.end) return; // Tier A owns literals
-              const inferred = inferExprType(tokens, range.start, range.end, env);
-              for (const issue of inferred.issues) {
-                const key = `${issue.token.start}:${issue.message}`;
-                if (reportedIssues.has(key)) continue;
-                reportedIssues.add(key);
-                context.report({ token: issue.token, message: issue.message });
+          const bareCallStart = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
+            !(i > 0 && bodyTokens[i - 1].text === ".");
+          if (qualifiedCall || bareCallStart) {
+            const nameToken = qualifiedCall ? tokens[globalIdx + 2] : tok;
+            const openIdx = qualifiedCall ? globalIdx + 3 : globalIdx + 1;
+            const closeIdx = findMatchingToken(tokens, openIdx, "(", ")");
+            if (closeIdx > 0) {
+              const signatureObj = qualifiedCall
+                ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
+                : signaturesBare.get(tok.text);
+              const resolved = signatureObj?.returnType
+                ? resolveTargetChain(tokens, closeIdx + 1, signatureObj.returnType, scope.memberTypes)
+                : null;
+              if (resolved && tokens[resolved.nextIdx]?.text === "=") {
+                checkExpr(resolved.type, resolved.nextIdx + 1, exprEndIndex(tokens, resolved.nextIdx + 1), resolved.lastFieldToken ?? nameToken);
               }
-              if (inferred.issues.length > 0) return;
-              if (!typesCompatible(paramType, inferred.type)) {
-                context.report({
-                  token: tokens[range.start],
-                  message: `Argument ${pos + 1} to '${nameToken.text}' expects ${paramType}, actual ${inferred.type}.`,
-                });
-              }
-            });
+            }
           }
         }
-      },
+        const qualified = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "." &&
+          tokens[globalIdx + 2]?.kind === "IDENTIFIER" && tokens[globalIdx + 3]?.text === "(";
+        const bare = tok.kind === "IDENTIFIER" && tokens[globalIdx + 1]?.text === "(" &&
+          !(i > 0 && bodyTokens[i - 1].text === ".") &&
+          !(i > 0 && (bodyTokens[i - 1].text === "func" || bodyTokens[i - 1].text === "event"));
+        if (qualified || bare) {
+          const nameToken = qualified ? tokens[globalIdx + 2] : tok;
+          const openIdx = qualified ? globalIdx + 3 : globalIdx + 1;
+          const signatureObj = qualified
+            ? scope.signatures.get(`${tok.text}.${nameToken.text}`)
+            : signaturesBare.get(tok.text);
+          if (!signatureObj) continue;
+          const ranges = callArgTokenRanges(tokens, openIdx);
+          if (!ranges) continue;
+          const paramTypes = (splitTopLevelParamsString(signatureObj.params) ?? [])
+            .map((part) => signatureParamType(part));
+          ranges.forEach((range, pos) => {
+            const paramType = paramTypes[pos];
+            if (!paramType) return;
+            if (literalKindAt(tokens, range.start) && range.start + 1 >= range.end) return;
+            const inferred = inferExprType(tokens, range.start, range.end, env);
+            for (const issue of inferred.issues) {
+              const key = `${issue.token.start}:${issue.message}`;
+              if (reportedIssues.has(key)) continue;
+              reportedIssues.add(key);
+              context.report({ token: issue.token, message: issue.message });
+            }
+            if (inferred.issues.length > 0) return;
+            if (!typesCompatible(paramType, inferred.type)) {
+              context.report({
+                token: tokens[range.start],
+                message: `Argument ${pos + 1} to '${nameToken.text}' expects ${paramType}, actual ${inferred.type}.`,
+              });
+            }
+          });
+        }
+      }
     };
+
+    return { Function: checkFunction, AnonymousFunction: checkFunction };
   },
 };

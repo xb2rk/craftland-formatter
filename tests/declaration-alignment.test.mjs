@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src/format/format.mjs";
 
 test("enum alignment aligns equals signs in .fcc", () => {
   const input = `enum ResultCode {

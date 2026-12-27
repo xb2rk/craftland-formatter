@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { commitFile } from "../src/cli.mjs";
-import { matchesGlob } from "../src/config.mjs";
-import { formatSource } from "../src/printer.mjs";
+import { commitFile } from "../src/service/cli.mjs";
+import { matchesGlob } from "../src/service/config.mjs";
+import { formatSource } from "../src/format/format.mjs";
 
 const script = fileURLToPath(new URL("../scripts/fcfmt.mjs", import.meta.url));
 const generator = fileURLToPath(new URL("../scripts/gen-config-artifacts.mjs", import.meta.url));

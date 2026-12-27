@@ -11,7 +11,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { formatConfiguredSource } from "../src-v2/service/format-service.mjs";
+import { formatConfiguredSource } from "../src/service/format-service.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const defaultTarget = existsSync(join(packageRoot, "Assets", "Scripts"))

@@ -1,24 +1,25 @@
 /**
- * @fileoverview Registry of all built-in FC lint rules.
+ * @fileoverview Registry of all built-in FC lint rules (JS-owned code
+ * rules; Go project-check owns data/project checks in its own namespace).
  */
 
-import { noAssignmentInCondition } from "./no-assignment-in-condition.mjs";
-import { noSelfCompare } from "./no-self-compare.mjs";
-import { noSelfAssignment } from "./no-self-assignment.mjs";
-import { noEmptyBlock } from "./no-empty-block.mjs";
-import { noUnreachableCode } from "./no-unreachable-code.mjs";
-import { noZeroStepForLoop } from "./no-zero-step-for-loop.mjs";
-import { noUnusedImports } from "./no-unused-imports.mjs";
-import { noDuplicateImports } from "./no-duplicate-imports.mjs";
-import { duplicateDefinition } from "./duplicate-definition.mjs";
-import { unresolvedIdentifier } from "./unresolved-identifier.mjs";
-import { unknownType } from "./unknown-type.mjs";
-import { missingReturn } from "./missing-return.mjs";
-import { typeMismatch } from "./type-mismatch.mjs";
 import { callArity } from "./call-arity.mjs";
+import { duplicateDefinition } from "./duplicate-definition.mjs";
 import { inferredTypeMismatch } from "./inferred-type-mismatch.mjs";
+import { missingReturn } from "./missing-return.mjs";
+import { noAssignmentInCondition } from "./no-assignment-in-condition.mjs";
+import { noDuplicateImports } from "./no-duplicate-imports.mjs";
+import { noEmptyBlock } from "./no-empty-block.mjs";
+import { noSelfAssignment } from "./no-self-assignment.mjs";
+import { noSelfCompare } from "./no-self-compare.mjs";
+import { noUnreachableCode } from "./no-unreachable-code.mjs";
+import { noUnusedImports } from "./no-unused-imports.mjs";
+import { noZeroStepForLoop } from "./no-zero-step-for-loop.mjs";
+import { typeMismatch } from "./type-mismatch.mjs";
+import { unknownType } from "./unknown-type.mjs";
+import { unresolvedIdentifier } from "./unresolved-identifier.mjs";
 
-/** @type {readonly import("../../types/lint.js").LintRule[]} */
+/** @type {readonly object[]} */
 export const BUILTIN_RULES = [
   noAssignmentInCondition,
   noSelfCompare,
@@ -28,7 +29,6 @@ export const BUILTIN_RULES = [
   noZeroStepForLoop,
   noUnusedImports,
   noDuplicateImports,
-  // Semantic checker rules (compiler-parity tiers in registry metadata).
   duplicateDefinition,
   unresolvedIdentifier,
   unknownType,
@@ -38,5 +38,5 @@ export const BUILTIN_RULES = [
   callArity,
 ];
 
-/** @type {ReadonlyMap<string, import("../../types/lint.js").LintRule>} */
+/** @type {ReadonlyMap<string, object>} */
 export const RULES_BY_ID = new Map(BUILTIN_RULES.map((rule) => [rule.id, rule]));

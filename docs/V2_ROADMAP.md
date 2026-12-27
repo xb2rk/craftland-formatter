@@ -207,7 +207,7 @@ Acceptance:
       format +14% mẫu đầu và +4.1% mẫu lặp (ngưỡng ≤15% kèm lý do: printer bản đầu
       còn chi phí cấp phát; các tối ưu đã đo gồm binary-search parts, lex một lần
       truyền vào parser, flat-width walker thay render chuỗi, ASCII fast-path lexer,
-      bỏ slice trong validate). Follow-up tối ưu printer ghi nhận ở Phase 9 nếu cần.
+      bỏ slice trong validate). Follow-up tối ưu printer ghi nhận ở Phase 10 nếu cần.
 - [x] Char literals gom về `core/chars.mjs` (LF/CR/CRLF/BOM/backtick/quotes +
       line-break helpers + hằng số surrogate/tab đặt tên trong `doc.mjs`);
       grep `\\n|\\r` trong `src-v2` chỉ còn định nghĩa tại `chars.mjs`.
@@ -248,11 +248,50 @@ commit cutover**; rebrand nhãn hiển thị "v5" → mới (giữ nguyên comma
 
 Acceptance:
 
-- [ ] Lint/checker tests xanh trên rules port; mỗi Tier A có stock code hoặc ghi JS-only.
-- [ ] Extension host tests + CLI e2e xanh trên core mới; mọi provider/command từ step 0 không regression.
-- [ ] Sau cutover repo chỉ còn một cây runtime duy nhất (`src/` = bản v2), không dual-path.
+- [x] Lint/checker tests xanh trên rules port; mỗi Tier A có stock code hoặc ghi JS-only.
+      P5 ở `02c7feb`; checker suite port ở `3b6e0d3` (14/14 với index tường minh trên
+      stubs hermetic). Registry sinh kèm `stockCode` từng rule.
+- [x] Extension host tests + CLI e2e xanh trên core mới; mọi provider/command từ step 0 không regression.
+      P6a CLI ở `c7bafd7`, P6b adapter + host tests ở `dad9aa0` (23/23); oracle-parity
+      parser/alignment ở `bce19e7` + `3b6e0d3`. Full suite sau cutover: 394 pass / 0 fail
+      (`npm test` kèm `FC_FORMAT_CORPUS_DIR`=324 file PVZ).
+- [x] Sau cutover repo chỉ còn một cây runtime duy nhất (`src/` = bản v2), không dual-path.
+      Commit cutover xoá `src/` v1 + `tests/` v1 trong cùng increment với move
+      `src-v2→src`, `tests-v2→tests`; differential imports thay bằng frozen goldens
+      (`tests/golden/lex-samples.json`, bảng OPTIONS, extractor shapes). Không còn
+      tham chiếu đường dẫn `src-v2`/`tests-v2` ngoài docs lịch sử.
 
-## Phase 9 — P7 Release v2.0.0 + sync về PVZ
+## Phase 9 — Đại tu extension (đã plan; engine/backend làm trước)
+
+Theo maintainer: phần lõi engine/backend ưu tiên trước; extension được phép đại tu
+toàn diện theo plan dưới đây khi triển khai — miễn giữ external contracts (command IDs,
+settings IDs, provider IDs) và host tests làm gate.
+
+1. **Config một nguồn**: sinh `contributes.configuration` trong
+   `extension/package.json` từ `OPTIONS`
+   (`scripts/gen-config-artifacts.mjs`, kèm `--check` trong suite); bỏ danh sách
+   `OPTION_PATHS` chép tay trong `extension/src/extension.cjs`.
+2. **Tách host**: `extension.cjs` (~900 dòng) tách thành `providers/`, `commands/`,
+   `diagnostics/`, `config-bridge/`; mỗi module chỉ đăng ký + dịch DTO.
+3. **Bỏ compatibility facade**: host gọi thẳng service/query APIs typed
+   (`service/format-service`, `symbols/query`, `lint/engine`) với `AbortSignal`
+   thật xuống tầng query thay shim cancellation-checker; `service/extension-core.mjs`
+   chỉ còn là composition root tạo `WorkspaceIndex` dùng chung.
+4. **Index nền**: warmup dùng persisted index (`service/index-store`) ngay khi
+   activate; file watcher invalidate theo file đã debounce, đúng scope
+   (`Assets/Scripts` + `Temp/UGCLanguage/editorGen`).
+5. **Diagnostics**: publish theo doc version, debounce giữ nguyên, xoá stale
+   diagnostics khi document đóng; output channel + status bar cho trạng thái
+   index/lint/warmup.
+6. **Gate**: host-mock tests xanh từng bước; trước release chạy
+   `scripts/test-extension-host.mjs` (cả `--vsix`) trên VSCode thật.
+7. **Đóng gói**: giữ cơ chế walk-tree của `build-extension.mjs`; packed-bundle
+   smoke (format parity từ bản đóng gói) nằm trong extension tests.
+
+Thứ tự triển khai đề xuất: (1) → (2) → (3) → (4) → (5), mỗi bước một commit
+revert được. Engine/backend (parser/format/lint/index) không chờ phase này.
+
+## Phase 10 — P7 Release v2.0.0 + sync về PVZ
 
 Việc: hoàn tất Evidence trong `docs/GRAMMAR.md` cho mọi section đã claim;
 CHANGELOG mục v2.0.0; README/badge đúng version; full verify; tag `v2.0.0` +

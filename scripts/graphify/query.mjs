@@ -11,11 +11,11 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { queryBlastRadius } from "../../src-v2/graphify/query.mjs";
-import { extractGraph } from "../../src-v2/graphify/extractor.mjs";
-import { WorkspaceIndex } from "../../src-v2/symbols/index.mjs";
-import { createFsHost } from "../../src-v2/service/fs-host.mjs";
-import { collectSourceFiles } from "../../src-v2/service/files.mjs";
+import { queryBlastRadius } from "../../src/graphify/query.mjs";
+import { extractGraph } from "../../src/graphify/extractor.mjs";
+import { WorkspaceIndex } from "../../src/symbols/index.mjs";
+import { createFsHost } from "../../src/service/fs-host.mjs";
+import { collectSourceFiles } from "../../src/service/files.mjs";
 
 /** Index every FC source file under scopeDir (v2 graphify is pure over the index). */
 function buildIndex(scopeDir) {

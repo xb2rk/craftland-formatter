@@ -1,74 +1,47 @@
 /**
- * @fileoverview Lint rule: no-assignment-in-condition
- *
- * Disallows assignment operators (=, :=) inside condition expressions of
- * control flow statements (if, while, for). Such assignments are almost
- * always accidental typos where equality comparison (==) was intended.
- *
- * @see {@link import("../../types/lint.js").LintRule}
+ * @fileoverview no-assignment-in-condition (Tier B, warn, no autofix):
+ * `=`/`:=` inside if/while conditions are almost always `==` typos.
+ * The strict parser rejects them outright; this rule is the tolerant
+ * editor-path second net. Assignments inside composite literals in the
+ * condition are legitimate and excluded.
  */
 
-/** @type {import("../../types/lint.js").LintRule} */
+/** Collect descendant spans of excluded kinds inside a condition subtree. */
+function collectExcluded(node, ranges = []) {
+  for (const child of node.children ?? []) {
+    if (child.kind === "Collection" || child.kind === "AnonymousFunction") {
+      ranges.push({ start: child.start, end: child.end });
+    }
+    collectExcluded(child, ranges);
+  }
+  return ranges;
+}
+
+/** @type {import("../engine.mjs").LintRule} */
 export const noAssignmentInCondition = {
   id: "no-assignment-in-condition",
   description: "Disallow assignment operators (=, :=) in condition expressions.",
-  // Tier B heuristic (see registry): token-scan based, control-keyword
-  // detection is approximate for nested conditions, and an assignment
-  // in a condition can be intentional FC. Default warn, and NO autofix:
-  // rewriting '=' to '==' silently changes semantics when the
-  // assignment was deliberate (the previous fix here did exactly that).
   defaultSeverity: "warn",
-  meta: { category: "correctness", tier: "B", officialOverlap: "possible" },
+  meta: { category: "correctness", tier: "B", officialOverlap: "possible", stockCode: null },
 
   create(context) {
-    return {
-      Condition(node) {
-        // Find the control keyword preceding this condition (if, while, for)
-        let controlKeyword = "";
-        for (let i = 0; i < context.tokens.length; i++) {
-          const t = context.tokens[i];
-          if (t.end <= node.start && t.channel === "syntax") {
-            controlKeyword = t.text;
-          }
-          if (t.start >= node.start) break;
-        }
-
-        // 'for' loops in FC naturally use '=': for i = start, end, step { ... }
-        if (controlKeyword === "for") return;
-
-        // Find ignored ranges from nested collections or lambdas within the condition
-        const ignoredRanges = [];
-        for (const child of node.children ?? []) {
-          if (child.kind === "Collection" || child.kind === "FunctionExpression") {
-            ignoredRanges.push({ start: child.start, end: child.end });
-          }
-        }
-
-        // Scan tokens in this condition's range
-        for (const token of context.tokens) {
-          if (token.start < node.start) continue;
-          if (token.end > node.end) break;
-          if (token.channel !== "syntax") continue;
-
-          // Check for assignment operator '=' or ':='
-          if (token.text === "=" || token.text === ":=") {
-            // Check if token is inside an ignored child (like a struct initializer)
-            const isInsideIgnored = ignoredRanges.some(
-              (r) => token.start >= r.start && token.end <= r.end
-            );
-            if (isInsideIgnored) continue;
-
-            const isWalrus = token.text === ":=";
-            const message = isWalrus
-              ? "Unexpected ':=' definition in condition expression. Use comparison '==' instead."
-              : "Unexpected assignment operator '=' in condition expression. Did you mean '=='?";
-
-            // No autofix on purpose: '=' -> '==' is only correct when
-            // the assignment was a typo, which a token scan cannot prove.
-            context.report({ token, message });
-          }
-        }
-      },
+    const check = (node) => {
+      const condition = node.children?.[0];
+      if (!condition) return;
+      const excluded = collectExcluded(condition);
+      for (const token of context.syntax) {
+        if (token.start < condition.start) continue;
+        if (token.end > condition.end) break;
+        if (token.text !== "=" && token.text !== ":=") continue;
+        if (excluded.some((r) => token.start >= r.start && token.end <= r.end)) continue;
+        context.report({
+          token,
+          message: token.text === ":="
+            ? "Unexpected ':=' definition in condition expression. Use comparison '==' instead."
+            : "Unexpected assignment operator '=' in condition expression. Did you mean '=='?",
+        });
+      }
     };
+    return { IfStatement: check, WhileStatement: check };
   },
 };

@@ -11,7 +11,7 @@ import { extname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
-import { formatSource } from "../src-v2/format/format.mjs";
+import { formatSource } from "../src/format/format.mjs";
 
 const defaultFixture = fileURLToPath(new URL("../tests/fixtures/big_math.fcg", import.meta.url));
 const input = process.argv[2] ?? defaultFixture;

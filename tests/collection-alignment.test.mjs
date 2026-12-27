@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const graph = (body) => 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  ' + body + '\n}\n';
@@ -64,7 +64,7 @@ test("alignment uses displayed columns for wide and combining literal keys", () 
   check('values = Map<string, int>{"漢":1,"aa":2,"é":3}',
     'values = Map<string, int>{\n    "漢": 1,\n    "aa": 2,\n    "é" : 3,\n  }',
     { wrap: { collections: "always" } });
-  const options = { indentUnit: "\t", wrap: { collections: "always" } };
+  const options = { indent: { style: "tab" }, wrap: { collections: "always" } };
   const source = graph('values = Map<string, int>{"a":1,"long":2}');
   const output = formatSource(source, "fcg", options).output;
   assert.equal(output, 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n' +

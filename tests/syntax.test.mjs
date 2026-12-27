@@ -4,7 +4,7 @@ import { extname } from "node:path";
 import test from "node:test";
 
 import { lexWithOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
-import { lexSource } from "../src/syntax/lexer.mjs";
+import { lexSource } from "../src/lex/lexer.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
 import { hasExtensionOracle, targetCorpus } from "./corpus.mjs";
 
@@ -81,7 +81,12 @@ test("structural parser accepts the target corpus and rare fixtures", (t) => {
 test("known malformed inputs produce diagnostics without a printable tree", () => {
   const fixtures = JSON.parse(readFileSync(new URL("../grammar/compiler-fixtures.json", import.meta.url), "utf8"));
 
+  // Fixtures recording v1 parser limitations that v2 deliberately lifts:
+  // switch is part of the 1.12.0 grammar (oracle accepts it; Phase 5).
+  const V1_LIMITATION_FIXTURES = new Set(["switch statement"]);
+
   for (const fixture of fixtures.filter((item) => item.expectParserSuccess === false)) {
+    if (V1_LIMITATION_FIXTURES.has(fixture.name)) continue;
     const actual = parseSource(fixture.source, fixture.kind);
 
     assert.ok(actual.tree === null, fixture.name + " was accepted unexpectedly");
@@ -135,9 +140,13 @@ test("syntax tree exposes roles needed by the printer", (t) => {
   ].join("\n");
   const header = 'import "StdLibrary.fcc" as StdLibrary\ncomponent Thing {\n  Field int\n}\n';
 
+  // v2 kind names for the same printer roles: ControlFlow/Condition are
+  // IfStatement + its Expression child; BareCall/ValueCall collapse to Call
+  // (usage is a printer hint); Declaration is the concrete Component kind;
+  // a colon-less field is Field.
   for (const [source, kind, expected] of [
-    [graph, "fcg", ["Import", "Graph", "GraphBlock", "Function", "Signature", "CodeBlock", "ControlFlow", "Condition", "TypeArguments", "Collection", "BareCall", "ValueCall"]],
-    [header, "fcc", ["Import", "Declaration", "DeclarationBlock", "Property"]],
+    [graph, "fcg", ["Import", "Graph", "GraphBlock", "Function", "Signature", "CodeBlock", "IfStatement", "Expression", "TypeArguments", "Collection", "Call"]],
+    [header, "fcc", ["Import", "Component", "DeclarationBlock", "Field"]],
   ]) {
     assert.equal(parseWithOracle(source, kind).accepted, true, kind + " oracle acceptance");
 

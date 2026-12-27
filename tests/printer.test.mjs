@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import test from "node:test";
 
-import { concat, group, hardline, indent, line, text, verbatim } from "../src/document.mjs";
-import { formatSource } from "../src/printer.mjs";
+import { concat, group, hardline, indent, line, text, verbatim } from "../src/format/doc.mjs";
+import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
-import { render } from "../src/render.mjs";
+import { render } from "../src/format/doc.mjs";
 import { targetCorpus } from "./corpus.mjs";
 
 test("document renderer groups, indents and preserves protected bytes", () => {
@@ -87,10 +87,10 @@ test("style option pairs remain idempotent and preserve comments and literals", 
   assert.equal(parseWithOracle(source, "fcg").accepted, true);
 
   for (const printWidth of [32, 120]) {
-    for (const indentUnit of ["  ", "    "]) {
+    for (const indentSize of [2, 4]) {
       for (const endOfLine of ["lf", "crlf"]) {
         for (const lineBreaks of ["canonical", "preserve"]) {
-          const options = { printWidth, indentUnit, endOfLine, lineBreaks };
+          const options = { printWidth, indent: { size: indentSize }, endOfLine, lineBreaks };
           const result = formatSource(source, "fcg", options);
 
           assert.deepEqual(result.diagnostics, [], JSON.stringify(options));

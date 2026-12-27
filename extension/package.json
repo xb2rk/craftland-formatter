@@ -48,11 +48,11 @@
       { "fileMatch": ".fcfmt.json", "url": "./dist/fcfmt.schema.json" }
     ],
     "commands": [
-      { "command": "fcfmt.formatDocument", "title": "FC Format v5: Format Document" },
-      { "command": "fcfmt.formatSelection", "title": "FC Format v5: Format Selection" },
-      { "command": "fcfmt.organizeImports", "title": "FC Format v5: Organize Imports" },
-      { "command": "fcfmt.preview", "title": "FC Format v5: Preview Formatting" },
-      { "command": "fcfmt.explainConfig", "title": "FC Format v5: Explain Configuration" }
+      { "command": "fcfmt.formatDocument", "title": "FC Format: Format Document" },
+      { "command": "fcfmt.formatSelection", "title": "FC Format: Format Selection" },
+      { "command": "fcfmt.organizeImports", "title": "FC Format: Organize Imports" },
+      { "command": "fcfmt.preview", "title": "FC Format: Preview Formatting" },
+      { "command": "fcfmt.explainConfig", "title": "FC Format: Explain Configuration" }
     ],
     "keybindings": [
       {
@@ -62,7 +62,7 @@
       }
     ],
     "configuration": {
-      "title": "FC Format v5",
+      "title": "FC Format",
       "properties": {
         "fc-format.printWidth": {
           "type": "integer",

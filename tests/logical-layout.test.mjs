@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src/format/format.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
@@ -81,13 +81,13 @@ test("nested calls and parenthesized children retain separate continuation scope
 
 test("continuation indent supports zero, multiple levels, tabs and preserved breaks", () => {
   check("if a || b || c {}", "    if a ||\n    b ||\n    c {}",
-    { continuationIndent: 0, wrap: { conditions: "always" } });
+    { indent: { continuation: 0 }, wrap: { conditions: "always" } });
   check("if a || b || c {}", "    if a ||\n        b ||\n        c {}",
-    { continuationIndent: 2, wrap: { conditions: "always" } });
+    { indent: { continuation: 2 }, wrap: { conditions: "always" } });
   check("if a ||\nb || c {}", "    if a ||\n      b || c {}",
     { lineBreaks: "preserve", wrap: { conditions: "never" } });
 
-  const options = { indentUnit: "\t", continuationIndent: 2, wrap: { conditions: "always" } };
+  const options = { indent: { style: "tab", continuation: 2 }, wrap: { conditions: "always" } };
   const source = graph("if a || b {}\nvar value = a && (b || c)");
   const output = formatSource(source, "fcg", options).output;
   assert.equal(output, [
@@ -128,7 +128,8 @@ test("grouping parentheses preserve grammar-approved closes and forbid call comm
     pending.push(...node.children);
   }
   assert.ok(kinds.includes("Parenthesized"));
-  assert.ok(kinds.includes("BareCall"));
+  // v2 classifies both call usages as Call; bare-vs-value is a printer hint.
+  assert.ok(kinds.includes("Call"));
 
   for (const body of ["var value = (a || b\n)", "var value = (a,)"]) {
     assert.equal(parseWithOracle(graph(body), "fcg").accepted, false);

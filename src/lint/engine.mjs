@@ -1,87 +1,100 @@
 /**
- * @fileoverview Central AST visitor and diagnostic engine for the Craftland FC Linter.
+ * @fileoverview Lint engine over a v2 file unit.
  *
- * Traverses the lossless concrete syntax tree (CST) and dispatches nodes to registered
- * rules. Aggregates diagnostics with exact source coordinates and severity levels.
- *
- * @see {@link import("../types/lint.js").LintResult}
+ * Rules register visitors by AST node kind (plus `:exit` variants);
+ * the engine walks the tree once, stamps ruleId/severity onto every
+ * report, and sorts diagnostics in reading order. Cross-file rules
+ * resolve through the optional WorkspaceIndex — without one, every
+ * import is unresolved and semantic rules stay silent (headless-safe,
+ * same contract as v1).
  */
 
+import { lexSource } from "../lex/lexer.mjs";
 import { parseSource } from "../syntax/parser.mjs";
-import { BUILTIN_RULES, RULES_BY_ID } from "./rules/index.mjs";
+import { createFileUnit } from "../resolve/project.mjs";
+import { syntaxTokensOf } from "./scope.mjs";
+import { BUILTIN_RULES } from "./rules/index.mjs";
 
 /**
- * Precomputes 1-based line starts for fast O(log N) coordinate lookups.
- * @param {string} source
- * @returns {(offset: number) => { line: number, column: number }}
+ * @typedef {{
+ *   ruleId: string, severity: "warn" | "error", message: string,
+ *   start: number, end: number, line: number, column: number,
+ *   fix?: object, source?: string
+ * }} LintDiagnostic
+ * @typedef {{
+ *   filePath?: string, sourceText: string,
+ *   unit: import("../resolve/project.mjs").FileUnit,
+ *   tokens: readonly import("../lex/tokens.mjs").Token[],
+ *   syntax: readonly import("../lex/tokens.mjs").Token[],
+ *   tree: import("../syntax/ast.mjs").SyntaxNode,
+ *   index: import("../symbols/index.mjs").WorkspaceIndex | null,
+ *   report: (descriptor: object) => void
+ * }} LintContext
  */
-export function createPositionLookup(source) {
-  /** @type {number[]} */
-  const lineStarts = [0];
-  for (let i = 0; i < source.length; i++) {
-    if (source.charCodeAt(i) === 10) {
-      lineStarts.push(i + 1);
-    }
+
+/**
+ * Normalize the flexible lintDocument inputs:
+ * - lintDocument(unit, options, index)
+ * - lintDocument(parseResult, sourceText, options, filePath, index) [legacy facade]
+ * @param {object} input
+ * @param {unknown[]} rest
+ * @returns {{ unit: object, options: object, filePath: string | undefined, index: object | null }}
+ */
+function normalizeInput(input, rest) {
+  if (input && typeof input === "object" && "unit" in input === false && input.tree && input.tokens && typeof rest[0] === "string") {
+    // Legacy shape: (parseResult, sourceText, options, filePath, index)
+    const [sourceText, options = {}, filePath, index = null] = rest;
+    return {
+      unit: {
+        path: filePath ?? "",
+        source: sourceText,
+        kind: filePath && filePath.endsWith(".fcc") ? "fcc" : "fcg",
+        tokens: input.tokens,
+        tree: input.tree,
+        diagnostics: input.diagnostics ?? [],
+        imports: input.unit?.imports ?? [],
+      },
+      options,
+      filePath,
+      index,
+    };
   }
-
-  return function lookup(offset) {
-    const clamped = Math.max(0, Math.min(offset, source.length));
-    let low = 0;
-    let high = lineStarts.length - 1;
-
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      if (lineStarts[mid] <= clamped) {
-        low = mid + 1;
-      } else {
-        high = mid - 1;
-      }
-    }
-
-    const lineIndex = high;
-    const line = lineIndex + 1;
-    const column = clamped - lineStarts[lineIndex];
-    return { line, column };
-  };
+  if (input && typeof input === "object" && input.unit) {
+    return { unit: input.unit, options: rest[0] ?? {}, filePath: input.unit.path, index: rest[1] ?? null };
+  }
+  // Direct FileUnit.
+  const options = rest[0] ?? {};
+  const index = rest[1] ?? options?.index ?? null;
+  return { unit: input, options, filePath: input?.path, index };
 }
 
 /**
- * Lints a parsed FC CST.
- *
- * @param {import("../types/ast.js").ParseResult} parseResult
- * @param {string} sourceText
- * @param {import("../types/lint.js").LintOptions} [options]
- * @param {string} [filePath]
- * @returns {import("../types/lint.js").LintResult}
+ * Lint one file unit.
+ * @param {object} input FileUnit (or legacy parseResult, see normalizeInput)
+ * @param {unknown[]} rest lintDocument overload args
+ * @returns {{ diagnostics: LintDiagnostic[], warningCount: number, errorCount: number }}
  */
-export function lintDocument(parseResult, sourceText, options = {}, filePath) {
-  // No tree (strict parse failed) → rules must not run on a fragment.
-  // A tolerant tree WITH diagnostics still lints: the editor indexing
-  // path depends on it, and heuristic rules degrade gracefully.
-  if (!parseResult || !parseResult.tree) {
-    return { diagnostics: [], warningCount: 0, errorCount: 0 };
-  }
+export function lintDocument(input, ...rest) {
+  const { unit, options, filePath, index } = normalizeInput(input, rest);
+  if (!unit?.tree) return { diagnostics: [], warningCount: 0, errorCount: 0 };
 
-  const lookupPosition = createPositionLookup(sourceText);
-  /** @type {import("../types/lint.js").LintDiagnostic[]} */
   const diagnostics = [];
-
   let currentRuleId = "";
-  /** @type {"warn" | "error"} */
   let currentSeverity = "warn";
 
-  /** @type {import("../types/lint.js").LintContext} */
-  const context = {
+  const ctx = {
     filePath,
-    sourceText,
-    tokens: parseResult.tree.tokens ?? [],
-    tree: parseResult.tree,
+    sourceText: unit.source,
+    unit,
+    tokens: unit.tokens,
+    syntax: syntaxTokensOf(unit),
+    tree: unit.tree,
+    index,
     report(descriptor) {
       let start = descriptor.start;
       let end = descriptor.end;
       let line = descriptor.line;
       let column = descriptor.column;
-
       if (descriptor.token) {
         start = descriptor.token.start;
         end = descriptor.token.end;
@@ -95,16 +108,13 @@ export function lintDocument(parseResult, sourceText, options = {}, filePath) {
           column = descriptor.node.column;
         }
       }
-
       if (start === undefined) start = 0;
       if (end === undefined) end = start;
-
       if (line === undefined || column === undefined) {
-        const pos = lookupPosition(start);
+        const pos = positionAt(unit.source, start);
         line = pos.line;
         column = pos.column;
       }
-
       diagnostics.push({
         ruleId: currentRuleId,
         severity: currentSeverity,
@@ -118,18 +128,13 @@ export function lintDocument(parseResult, sourceText, options = {}, filePath) {
     },
   };
 
-  // Resolve active rules and their severity
-  /** @type {Map<string, Array<{ ruleId: string, severity: 'warn' | 'error', handler: (node: import("../types/ast.js").SyntaxNode) => void }>>} */
   const visitorsByKind = new Map();
-
   for (const rule of BUILTIN_RULES) {
     const configured = options.rules?.[rule.id];
     const severity = configured ?? rule.defaultSeverity;
-
     if (severity === "off") continue;
-
-    const ruleVisitors = rule.create(context);
-    for (const [kind, handler] of Object.entries(ruleVisitors)) {
+    const visitors = rule.create(ctx);
+    for (const [kind, handler] of Object.entries(visitors)) {
       if (typeof handler !== "function") continue;
       let list = visitorsByKind.get(kind);
       if (!list) {
@@ -140,9 +145,7 @@ export function lintDocument(parseResult, sourceText, options = {}, filePath) {
     }
   }
 
-  // Traverse AST
-  /** @param {import("../types/ast.js").SyntaxNode} node */
-  function walk(node) {
+  const walk = (node) => {
     const handlers = visitorsByKind.get(node.kind);
     if (handlers) {
       for (const entry of handlers) {
@@ -151,64 +154,69 @@ export function lintDocument(parseResult, sourceText, options = {}, filePath) {
         entry.handler(node);
       }
     }
-
-    if (node.children) {
-      for (const child of node.children) {
-        walk(child);
-      }
-    }
-
-    const exitHandlers = visitorsByKind.get(`${node.kind}:exit`);
-    if (exitHandlers) {
-      for (const entry of exitHandlers) {
+    for (const child of node.children ?? []) walk(child);
+    const exits = visitorsByKind.get(node.kind + ":exit");
+    if (exits) {
+      for (const entry of exits) {
         currentRuleId = entry.ruleId;
         currentSeverity = entry.severity;
         entry.handler(node);
       }
     }
-  }
+  };
+  walk(unit.tree);
 
-  walk(parseResult.tree);
-
-  // Sort diagnostics in reading order (line, column, start)
-  diagnostics.sort((a, b) => {
-    if (a.line !== b.line) return a.line - b.line;
-    if (a.column !== b.column) return a.column - b.column;
-    return a.start - b.start;
-  });
-
+  diagnostics.sort((a, b) => a.line - b.line || a.column - b.column || a.start - b.start);
   let warningCount = 0;
   let errorCount = 0;
-  for (const diag of diagnostics) {
-    if (diag.severity === "error") errorCount++;
-    else if (diag.severity === "warn") warningCount++;
+  for (const d of diagnostics) {
+    if (d.severity === "error") errorCount += 1;
+    else if (d.severity === "warn") warningCount += 1;
   }
-
   return { diagnostics, warningCount, errorCount };
 }
 
+/** @param {string} source @param {number} offset @returns {{ line: number, column: number }} */
+function positionAt(source, offset) {
+  const clamped = Math.max(0, Math.min(offset, source.length));
+  let line = 1;
+  let lineStart = 0;
+  for (let i = 0; i < clamped; i += 1) {
+    if (source[i] === "\n") {
+      line += 1;
+      lineStart = i + 1;
+    } else if (source[i] === "\r") {
+      if (source[i + 1] === "\n" && i + 1 < clamped) i += 1;
+      line += 1;
+      lineStart = i + 1;
+    }
+  }
+  return { line, column: clamped - lineStart };
+}
+
 /**
- * Convenience helper: Lexes, parses, and lints raw FC source text in a single step.
- *
+ * Lex + strict-parse + lint in one step. Parse failures surface as error
+ * diagnostics (source: "parse") so CI never reads broken syntax as clean.
  * @param {string} sourceText
- * @param {import("../types/lint.js").LintOptions} [options]
+ * @param {{ rules?: Record<string, string>, index?: object | null }} [options]
  * @param {string} [filePath]
- * @returns {{ parseResult: import("../types/ast.js").ParseResult, lintResult: import("../types/lint.js").LintResult }}
+ * @param {object | null} [index] WorkspaceIndex for cross-file rules.
+ * @returns {{ parseResult: object, lintResult: object }}
  */
-export function lintSource(sourceText, options = {}, filePath) {
+export function lintSource(sourceText, options = {}, filePath = undefined, index = null) {
   const kind = filePath && filePath.endsWith(".fcc") ? "fcc" : "fcg";
-  const parseResult = parseSource(sourceText, kind);
-  const lintResult = lintDocument(parseResult, sourceText, options, filePath);
-  // Surface parse/lex diagnostics as first-class lint diagnostics.
-  // lintDocument deliberately stays silent on unparseable input (rules
-  // must never run on a recovered fragment), but CLI/CI consumers of
-  // lintSource must not mistake "could not parse" for "clean": a broken
-  // file previously exited 0 with zero diagnostics. Parse diagnostics
-  // keep their original codes (missing-import, invalid-import, ...) as
-  // ruleIds so formatters/CI can gate on them precisely. The VS Code
-  // adapter merges parse diagnostics itself and calls lintDocument
-  // directly, so its output is unchanged (no double-reporting).
-  const parseDiagnostics = (parseResult.diagnostics ?? []).map((d) => ({
+  const lexed = lexSource(sourceText);
+  const strict = parseSource(sourceText, kind, { lexed });
+  const unitPath = filePath ?? "";
+  const unit = createFileUnit(unitPath, sourceText);
+  const parseResult = {
+    tree: strict.tree,
+    diagnostics: strict.diagnostics,
+    tokens: lexed.tokens,
+    unit,
+  };
+
+  const parseDiagnostics = (strict.diagnostics ?? []).map((d) => ({
     ruleId: d.code ?? "parse-error",
     severity: "error",
     message: d.message,
@@ -218,9 +226,16 @@ export function lintSource(sourceText, options = {}, filePath) {
     column: d.column ?? 0,
     source: "parse",
   }));
-  if (parseDiagnostics.length === 0) {
-    return { parseResult, lintResult };
+
+  if (!strict.tree) {
+    return {
+      parseResult,
+      lintResult: { diagnostics: parseDiagnostics, errorCount: parseDiagnostics.length, warningCount: 0 },
+    };
   }
+
+  const lintResult = lintDocument(unit, options, index ?? options?.index ?? null);
+  if (parseDiagnostics.length === 0) return { parseResult, lintResult };
   const diagnostics = [...parseDiagnostics, ...lintResult.diagnostics].sort(
     (a, b) => a.line - b.line || a.column - b.column || a.start - b.start,
   );

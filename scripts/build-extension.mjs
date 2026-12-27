@@ -1,4 +1,4 @@
-/** Copy the runtime core needed by the VS Code adapter (whole src-v2 tree). */
+/** Copy the runtime core needed by the VS Code adapter (whole src tree). */
 
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const extensionRoot = join(packageRoot, "extension");
 const defaultOutput = join(extensionRoot, "dist");
-const SOURCE_DIR = "src-v2";
+const SOURCE_DIR = "src";
 
 /** Files deliberately excluded from the extension bundle. */
 const EXCLUDED = new Set(["service/cli.mjs"]);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
 
@@ -92,7 +92,7 @@ test("malformed operators are rejected before any formatted output is returned",
     const parsed = parseSource(source, "fcg");
     assert.equal(parsed.tree, null, body);
     assert.ok(parsed.diagnostics.length > 0, body);
-    assert.equal(parsed.diagnostics[0].phase, "parser", body);
+    assert.equal(parsed.diagnostics[0].phase, "parse", body);
     assert.equal(formatSource(source, "fcg").output, null, body);
     assert.equal(source.slice(parsed.diagnostics[0].start, parsed.diagnostics[0].end).length > 0, true, body);
   }

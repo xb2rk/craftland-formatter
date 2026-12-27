@@ -152,7 +152,7 @@ function editorEdits(document, output, vscode, { allowEolChange = false } = {}) 
   if (needsEolChange && !allowEolChange) {
     return {
       edits: [],
-      error: "Set the document line ending to match project config, then format. The manual FC Format v5 command can convert it.",
+      error: "Set the document line ending to match project config, then format. The manual FC Format command can convert it.",
       targetEol: null,
     };
   }
@@ -288,7 +288,7 @@ function toVsCodeSymbol(symbol, vscode) {
 
 /** Register VS Code UI against the shared core. Exported for host-free tests. */
 function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC_DELAY_MS } = {}) {
-  const diagnostics = vscode.languages.createDiagnosticCollection("fcfmt-v5");
+  const diagnostics = vscode.languages.createDiagnosticCollection("fcfmt");
   const virtualDocuments = new Map();
   const timers = new Map();
   const configCache = new Map();
@@ -325,7 +325,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
       ? (vscode.DiagnosticSeverity?.Information ?? 2)
       : (vscode.DiagnosticSeverity?.Error ?? 0);
     const diagnostic = new vscode.Diagnostic(range, issue.message, severity);
-    diagnostic.source = "FC Format v5";
+    diagnostic.source = "FC Format";
     diagnostic.code = issue.code ?? "config-error";
     return diagnostic;
   }
@@ -521,22 +521,22 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
       });
 
       if (result.ignored) {
-        void vscode.window.showInformationMessage("FC Format v5: this file is ignored by project config.");
+        void vscode.window.showInformationMessage("FC Format: this file is ignored by project config.");
         return;
       }
 
       if (result.output === null) {
         publish(document, result.diagnostics);
-        void vscode.window.showErrorMessage("FC Format v5: " +
+        void vscode.window.showErrorMessage("FC Format: " +
           (result.diagnostics[0]?.message ?? "Cannot format file"));
         return;
       }
 
       const uri = virtualDocument(result.output, extname(document.uri.fsPath).slice(1).toLowerCase());
       await vscode.commands.executeCommand("vscode.diff", document.uri, uri,
-        "FC Format v5 Preview", { preview: true });
+        "FC Format Preview", { preview: true });
     } catch (error) {
-      void vscode.window.showErrorMessage("FC Format v5: " + String(error.message ?? error));
+      void vscode.window.showErrorMessage("FC Format: " + String(error.message ?? error));
     }
   }
 
@@ -553,7 +553,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
       const explanation = await vscode.workspace.openTextDocument(uri);
       await vscode.window.showTextDocument(explanation, { preview: true });
     } catch (error) {
-      void vscode.window.showErrorMessage("FC Format v5: " + String(error.message ?? error));
+      void vscode.window.showErrorMessage("FC Format: " + String(error.message ?? error));
     }
   }
 
@@ -573,7 +573,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     const prepared = prepareFormat(document, true, formattingOptions);
 
     if (prepared.error) {
-      void vscode.window.showErrorMessage("FC Format v5: " + prepared.error);
+      void vscode.window.showErrorMessage("FC Format: " + prepared.error);
       return;
     }
 
@@ -588,7 +588,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     });
 
     if (!applied) {
-      void vscode.window.showErrorMessage("FC Format v5: VS Code could not apply the formatting edit.");
+      void vscode.window.showErrorMessage("FC Format: VS Code could not apply the formatting edit.");
     }
   }
 
@@ -615,7 +615,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     const prepared = prepareRangeFormat(document, selection, formattingOptions);
 
     if (prepared.error) {
-      void vscode.window.showErrorMessage("FC Format v5: " + prepared.error);
+      void vscode.window.showErrorMessage("FC Format: " + prepared.error);
       return;
     }
 
@@ -630,7 +630,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     });
 
     if (!applied) {
-      void vscode.window.showErrorMessage("FC Format v5: VS Code could not apply range formatting edits.");
+      void vscode.window.showErrorMessage("FC Format: VS Code could not apply range formatting edits.");
     }
   }
 
@@ -667,7 +667,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
 
     const prepared = prepareOrganizeImports(editor.document);
     if (prepared.error) {
-      void vscode.window.showErrorMessage("FC Format v5: " + prepared.error);
+      void vscode.window.showErrorMessage("FC Format: " + prepared.error);
       return;
     }
 

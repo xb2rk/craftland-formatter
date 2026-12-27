@@ -1,533 +1,253 @@
 /**
- * @fileoverview High-Signal Knowledge Graph Extractor for Craftland FC.
+ * @fileoverview High-signal knowledge-graph extraction over a
+ * WorkspaceIndex (pure: no disk IO — the service layer reads files and
+ * builds the index; docs arrive as {name, content} data).
  *
- * Extracts clean, hierarchical code graphs without stdlib or syntactic noise.
- * Identifies:
- * - Module nodes (bounded by domain and platform)
- * - Public contract symbols (functions, enums, tuples)
- * - Event-driven topology (Event declarations, publishers, and subscribers)
- * - Cross-module import and call dependencies
- * - Documentation anchors (linking Business Docs to code modules)
- */
-
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { getFileIndex, resolveImportPath } from "../symbols/indexer.mjs";
-import { parseSource } from "../syntax/parser.mjs";
-
-/**
- * @typedef {{
- *   id: string,
- *   label: string,
- *   file_type: "code" | "document",
- *   source_file: string,
- *   source_location: { line: number, column: number } | null,
- *   domain?: string,
- *   platform?: "server" | "client" | "shared",
- *   author: null,
- *   captured_at: null,
- *   contributor: null,
- *   source_url: null,
- * }} GraphNode
- *
- * @typedef {{
- *   source: string,
- *   target: string,
- *   relation: "contains" | "imports" | "calls" | "references" | "publishes" | "subscribes" | "specifies",
- *   confidence: "EXTRACTED" | "INFERRED",
- *   confidence_score: number,
- *   weight: number,
- *   source_file: string,
- *   source_location: { line: number, column: number } | null,
- * }} GraphEdge
- *
- * @typedef {{
- *   nodes: GraphNode[],
- *   edges: GraphEdge[],
- *   hyperedges: any[],
- *   input_tokens: 0,
- *   output_tokens: 0,
- * }} GraphExtraction
+ * Node/edge shapes are identical to v1 graphify output: module nodes,
+ * contract event/type nodes and public function nodes (private `_` and
+ * lifecycle helpers suppressed), imports edges for in-repo targets only,
+ * subscribes/publishes edges around contract events, and cross-module
+ * call edges for `Alias.Method(...)` (stdlib/noise calls suppressed).
  */
 
 export const STOP_CALLS = new Set([
-  // Built-ins & Primitives
   "min", "max", "clamp", "abs", "floor", "ceil", "round", "sqrt", "pow",
   "tostring", "tonumber", "type", "assert", "print", "log", "format",
   "sizeof", "length", "new", "gettype", "isnil", "isvalid",
-  // Standard collections & utilities
-  "list", "map", "stdlibrary", "math", "table", "string", "vector3", "quaternion", "color",
+  "list", "map", "stdlib", "math", "table", "string", "vector3", "quaternion", "color",
 ]);
 
+const LIFECYCLE = new Set(["OnAwake", "OnUpdate", "OnDestroy"]);
+
+/** @param {string} str @returns {string} */
 export function normalizeId(str) {
   return str.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
 }
 
+/** @param {string} repoRoot @param {string} absolutePath @returns {string} */
 export function toRepoRelative(repoRoot, absolutePath) {
-  return path.relative(repoRoot, absolutePath).replace(/\\/g, "/");
+  const root = repoRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+  const abs = absolutePath.replace(/\\/g, "/");
+  return abs.startsWith(root) ? abs.slice(root.length + 1) : abs;
 }
 
+/** @param {string} repoRelativePath @returns {string} */
 export function stemOfRepoPath(repoRelativePath) {
   const withoutExt = repoRelativePath.replace(/\.[a-z0-9]+$/i, "");
   return normalizeId(withoutExt.replace(/[/\\]+/g, "_"));
 }
 
 /**
- * Determine architectural domain from repo relative path.
- * e.g. Assets/Scripts/Systems/Inventory/Server_InventoryManager.fcg -> Systems/Inventory
- *
  * @param {string} relativePath
- * @returns {string}
+ * @returns {string} Architectural domain, e.g. `Systems/Inventory`.
  */
 export function extractDomain(relativePath) {
   const normalized = relativePath.replace(/\\/g, "/");
   const match = normalized.match(/Assets\/Scripts\/([^/]+)(?:\/([^/]+))?/i);
   if (match) {
-    const p1 = match[1];
-    const p2 = match[2];
-    if (p2 && !/\.(fcg|fcc)$/i.test(p2)) {
-      return `${p1}/${p2}`;
-    }
+    const [, p1, p2] = match;
+    if (p2 && !/\.(fcg|fcc)$/i.test(p2)) return `${p1}/${p2}`;
     return p1;
   }
   return "General";
 }
 
 /**
- * Determine platform from file path and content.
- *
- * @param {string} relativePath
- * @param {string} content
+ * @param {string} relativePath @param {string} content
  * @returns {"server" | "client" | "shared"}
  */
 export function extractPlatform(relativePath, content) {
   const lower = relativePath.toLowerCase();
-  if (lower.includes("client_") || content.includes("[platform_client]")) {
-    return "client";
-  }
-  if (lower.includes("server_") || content.includes("[platform_server]")) {
-    return "server";
-  }
+  if (lower.includes("client_") || content.includes("[platform_client]")) return "client";
+  if (lower.includes("server_") || content.includes("[platform_server]")) return "server";
   return "shared";
 }
 
-/**
- * Collect all .fcc and .fcg files under a directory recursively.
- *
- * @param {string} dir
- * @returns {string[]}
- */
-export function collectSourceFiles(dir) {
-  if (!fs.existsSync(dir)) return [];
-  const stat = fs.statSync(dir);
-  if (stat.isFile()) {
-    return /\.(fcg|fcc)$/i.test(dir) ? [path.resolve(dir)] : [];
-  }
-
-  const results = [];
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...collectSourceFiles(full));
-    } else if (/\.(fcg|fcc)$/i.test(entry.name)) {
-      results.push(path.resolve(full));
-    }
-  }
-  return results.sort();
+/** @param {string} name */
+function fileLabel(name) {
+  return name.replace(/\.[a-z0-9]+$/i, "");
 }
 
 /**
- * Lossless AST traversal.
- *
- * @param {any} node
- * @param {(n: any) => void | "skip"} enter
- * @param {(n: any) => void} [exit]
+ * Extract the knowledge graph from an indexed workspace.
+ * @param {import("../symbols/index.mjs").WorkspaceIndex} index
+ * @param {{ repoRoot: string, docs?: { name: string, content: string }[] }} options
+ * @returns {{ nodes: object[], edges: object[], hyperedges: [], input_tokens: 0, output_tokens: 0 }}
  */
-function walkAst(node, enter, exit) {
-  if (!node) return;
-  if (enter(node) === "skip") return;
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) {
-      walkAst(child, enter, exit);
-    }
-  }
-  exit?.(node);
-}
-
-/**
- * Main graph extraction engine.
- *
- * @param {{
- *   repoRoot: string,
- *   scopeDir: string,
- *   docsDir?: string,
- * }} options
- * @returns {GraphExtraction}
- */
-export function extractGraph(options) {
-  const repoRoot = path.resolve(options.repoRoot);
-  const scopeDir = path.resolve(options.scopeDir);
-  const docsDir = options.docsDir ? path.resolve(options.docsDir) : null;
-
-  const files = collectSourceFiles(scopeDir);
+export function extractGraph(index, options) {
+  const repoRoot = options.repoRoot;
+  const docs = options.docs ?? [];
 
   const nodes = new Map();
   const edges = new Map();
-
-  function addNode(node) {
-    if (!nodes.has(node.id)) {
-      nodes.set(node.id, node);
-    }
-  }
-
-  function addEdge(edge) {
+  const addNode = (node) => {
+    if (!nodes.has(node.id)) nodes.set(node.id, node);
+  };
+  const addEdge = (edge) => {
     const key = `${edge.source}|${edge.target}|${edge.relation}`;
-    if (!edges.has(key) && edge.source !== edge.target) {
-      edges.set(key, edge);
-    }
-  }
+    if (!edges.has(key) && edge.source !== edge.target) edges.set(key, edge);
+  };
+  const mkNode = (partial) => ({
+    file_type: "code",
+    author: null,
+    captured_at: null,
+    contributor: null,
+    source_url: null,
+    ...partial,
+  });
+  const mkEdge = (partial) => ({
+    confidence: "EXTRACTED",
+    confidence_score: 1.0,
+    weight: 1.0,
+    ...partial,
+  });
 
-  // Phase 1: Scan and record all files, module nodes, and public symbols
-  /** @type {Map<string, { moduleId: string, label: string, filePath: string, domain: string, platform: string, index: any, content: string }>} */
-  const fileContexts = new Map();
-  /** @type {Set<string>} Set of all declared event names */
   const knownEvents = new Set();
-  /** @type {Map<string, string>} Map from function symbol ID to owning module ID */
-  const publicFunctionNodes = new Map();
+  const contexts = new Map();
 
-  for (const filePath of files) {
-    const relPath = toRepoRelative(repoRoot, filePath);
+  // Phase 1: module nodes + contract events/types + public functions.
+  for (const entry of index.entries.values()) {
+    const relPath = toRepoRelative(repoRoot, entry.path);
     const moduleId = stemOfRepoPath(relPath);
-    const label = path.basename(filePath, path.extname(filePath));
-    const content = fs.readFileSync(filePath, "utf8");
+    const label = fileLabel(entry.path.split(/[\\/]/).pop());
     const domain = extractDomain(relPath);
-    const platform = extractPlatform(relPath, content);
-    const index = getFileIndex(filePath, content);
+    const platform = extractPlatform(relPath, entry.source);
+    contexts.set(entry.path, { moduleId, label, relPath, domain, platform, entry });
 
-    fileContexts.set(filePath, { moduleId, label, filePath, domain, platform, index, content });
+    addNode(mkNode({
+      id: moduleId, label, source_file: relPath, source_location: null, domain, platform,
+    }));
 
-    // Register module node
-    addNode({
-      id: moduleId,
-      label,
-      file_type: "code",
-      source_file: relPath,
-      source_location: null,
-      domain,
-      platform,
-      author: null,
-      captured_at: null,
-      contributor: null,
-      source_url: null,
-    });
-
-    if (!index) continue;
-
-    // Check if this is a Contract file declaring events (e.g. CustomEvent.fcc)
-    const isEventContract = /CustomEvent\.fcc$/i.test(filePath) || domain.toLowerCase().includes("contract");
-
-    for (const s of index.symbols) {
-      // Event declarations in Contracts
-      if (s.kind === "EventListener" && isEventContract) {
-        knownEvents.add(s.name);
-        const eventId = `event_${normalizeId(s.name)}`;
-        addNode({
+    const isEventContract = /CustomEvent\.fcc$/i.test(entry.path) || domain.toLowerCase().includes("contract");
+    for (const sym of entry.symbols) {
+      if (sym.kind === "EventListener" && isEventContract) {
+        knownEvents.add(sym.name);
+        const eventId = `event_${normalizeId(sym.name)}`;
+        addNode(mkNode({
           id: eventId,
-          label: `Event: ${s.name}`,
-          file_type: "code",
+          label: `Event: ${sym.name}`,
           source_file: relPath,
-          source_location: { line: s.range.line, column: s.range.column },
+          source_location: { line: sym.range.line, column: sym.range.column },
           domain: "Contracts/Event",
           platform: "shared",
-          author: null,
-          captured_at: null,
-          contributor: null,
-          source_url: null,
-        });
-        addEdge({
-          source: moduleId,
-          target: eventId,
-          relation: "contains",
-          confidence: "EXTRACTED",
-          confidence_score: 1.0,
-          weight: 1.0,
-          source_file: relPath,
-          source_location: { line: s.range.line, column: s.range.column },
-        });
+        }));
+        addEdge(mkEdge({
+          source: moduleId, target: eventId, relation: "contains",
+          source_file: relPath, source_location: { line: sym.range.line, column: sym.range.column },
+        }));
       }
-
-      // Tuples and Enums in Contracts/Data
-      if (s.kind === "Tuple" || s.kind === "Enum") {
-        const typeId = `${moduleId}_${normalizeId(s.name)}`;
-        addNode({
+      if (sym.kind === "Tuple" || sym.kind === "Enum") {
+        const typeId = `${moduleId}_${normalizeId(sym.name)}`;
+        addNode(mkNode({
           id: typeId,
-          label: `${s.kind}: ${s.name}`,
-          file_type: "code",
+          label: `${sym.kind}: ${sym.name}`,
           source_file: relPath,
-          source_location: { line: s.range.line, column: s.range.column },
-          domain,
-          platform,
-          author: null,
-          captured_at: null,
-          contributor: null,
-          source_url: null,
-        });
-        addEdge({
-          source: moduleId,
-          target: typeId,
-          relation: "contains",
-          confidence: "EXTRACTED",
-          confidence_score: 1.0,
-          weight: 1.0,
-          source_file: relPath,
-          source_location: { line: s.range.line, column: s.range.column },
-        });
+          source_location: { line: sym.range.line, column: sym.range.column },
+          domain, platform,
+        }));
+        addEdge(mkEdge({
+          source: moduleId, target: typeId, relation: "contains",
+          source_file: relPath, source_location: { line: sym.range.line, column: sym.range.column },
+        }));
       }
     }
 
-    // Public functions in Graphs
-    for (const member of index.graphMembers ?? []) {
-      if (member.kind === "Function") {
-        // Suppress private helpers starting with _
-        if (member.name.startsWith("_")) continue;
-        // Suppress trivial lifecycle methods
-        if (member.name === "OnAwake" || member.name === "OnUpdate" || member.name === "OnDestroy") continue;
-
-        const funcId = `${moduleId}_${normalizeId(member.name)}`;
-        publicFunctionNodes.set(funcId, moduleId);
-
-        addNode({
-          id: funcId,
-          label: `${label}.${member.name}`,
-          file_type: "code",
-          source_file: relPath,
-          source_location: { line: member.range.line, column: member.range.column },
-          domain,
-          platform,
-          author: null,
-          captured_at: null,
-          contributor: null,
-          source_url: null,
-        });
-        addEdge({
-          source: moduleId,
-          target: funcId,
-          relation: "contains",
-          confidence: "EXTRACTED",
-          confidence_score: 1.0,
-          weight: 1.0,
-          source_file: relPath,
-          source_location: { line: member.range.line, column: member.range.column },
-        });
-      }
+    for (const member of entry.graphMembers) {
+      if (member.kind !== "Function") continue;
+      if (member.name.startsWith("_") || LIFECYCLE.has(member.name)) continue;
+      const funcId = `${moduleId}_${normalizeId(member.name)}`;
+      addNode(mkNode({
+        id: funcId,
+        label: `${label}.${member.name}`,
+        source_file: relPath,
+        source_location: { line: member.range.line, column: member.range.column },
+        domain, platform,
+      }));
+      addEdge(mkEdge({
+        source: moduleId, target: funcId, relation: "contains",
+        source_file: relPath, source_location: { line: member.range.line, column: member.range.column },
+      }));
     }
   }
 
-  // Phase 2: Resolve Imports, Event Subscriptions, Dispatches, and Cross-Module Calls
-  for (const [filePath, ctx] of fileContexts) {
-    const { moduleId, relPath = toRepoRelative(repoRoot, filePath), index, content } = ctx;
-    if (!index) continue;
-
-    // 2.1 Imports (Internal dependencies only; discard stdlib/external extensions)
-    /** @type {Map<string, { moduleId: string, filePath: string }>} */
+  // Phase 2: imports, subscriptions, event publishes, cross-module calls.
+  for (const [filePath, ctx] of contexts) {
+    const { moduleId, relPath, entry } = ctx;
     const aliasMap = new Map();
 
-    for (const imp of index.imports) {
-      const resolved = resolveImportPath(filePath, imp.path);
+    for (const imp of entry.imports) {
+      const resolved = index.resolveImport(filePath, imp);
       if (!resolved) continue;
-
-      // Only link if inside Assets/Scripts
       const relTarget = toRepoRelative(repoRoot, resolved);
-      if (!relTarget.startsWith("Assets/Scripts/")) {
-        // External library or StdLibrary -> Suppress!
-        continue;
-      }
+      if (!relTarget.startsWith("Assets/Scripts/")) continue;
+      const targetCtx = contexts.get(resolved);
+      if (!targetCtx) continue;
+      aliasMap.set(imp.alias, targetCtx.moduleId);
+      addEdge(mkEdge({
+        source: moduleId, target: targetCtx.moduleId, relation: "imports",
+        source_file: relPath, source_location: { line: imp.range.line, column: imp.range.column },
+      }));
+    }
 
-      const targetCtx = fileContexts.get(resolved);
-      if (targetCtx) {
-        aliasMap.set(imp.alias, { moduleId: targetCtx.moduleId, filePath: resolved });
-
-        addEdge({
-          source: moduleId,
-          target: targetCtx.moduleId,
-          relation: "imports",
-          confidence: "EXTRACTED",
-          confidence_score: 1.0,
-          weight: 1.0,
-          source_file: relPath,
-          source_location: { line: imp.range.line, column: imp.range.column },
-        });
+    for (const member of entry.graphMembers) {
+      if (member.kind === "EventListener" && knownEvents.has(member.name)) {
+        addEdge(mkEdge({
+          source: moduleId, target: `event_${normalizeId(member.name)}`, relation: "subscribes",
+          source_file: relPath, source_location: { line: member.range.line, column: member.range.column },
+        }));
       }
     }
 
-    // 2.2 Event Subscriptions in .fcg graphs
-    for (const member of index.graphMembers ?? []) {
-      if (member.kind === "EventListener") {
-        if (knownEvents.has(member.name)) {
-          const eventId = `event_${normalizeId(member.name)}`;
-          addEdge({
+    if (!entry.unit) continue;
+    const syntax = entry.unit.tokens.filter((t) => t.channel === "syntax");
+
+    for (let i = 0; i < syntax.length; i += 1) {
+      const token = syntax[i];
+      if (knownEvents.has(token.text) && syntax[i - 1]?.text !== "event") {
+        addEdge(mkEdge({
+          source: moduleId, target: `event_${normalizeId(token.text)}`, relation: "publishes",
+          source_file: relPath, source_location: { line: token.line, column: token.column },
+        }));
+      }
+      // Cross-module call: Alias "." Method "("
+      if (token.text === "." && syntax[i + 2]?.text === "(") {
+        const alias = syntax[i - 1]?.text;
+        const method = syntax[i + 1]?.text;
+        const targetModule = alias ? aliasMap.get(alias) : undefined;
+        if (!targetModule || !method) continue;
+        const at = { line: syntax[i - 1].line, column: syntax[i - 1].column };
+        if (knownEvents.has(method)) {
+          addEdge(mkEdge({
+            source: moduleId, target: `event_${normalizeId(method)}`, relation: "publishes",
+            source_file: relPath, source_location: at,
+          }));
+        } else if (!STOP_CALLS.has(method.toLowerCase()) && !method.startsWith("_")) {
+          const targetFuncId = `${targetModule}_${normalizeId(method)}`;
+          addEdge(mkEdge({
             source: moduleId,
-            target: eventId,
-            relation: "subscribes",
-            confidence: "EXTRACTED",
-            confidence_score: 1.0,
-            weight: 1.0,
-            source_file: relPath,
-            source_location: { line: member.range.line, column: member.range.column },
-          });
+            target: nodes.has(targetFuncId) ? targetFuncId : targetModule,
+            relation: "calls",
+            source_file: relPath, source_location: at,
+          }));
         }
       }
-    }
-
-    // 2.3 Parse Syntax Tree for Calls and Event Dispatches
-    const ext = path.extname(filePath).slice(1).toLowerCase();
-    let parsedTree = null;
-    try {
-      const p = parseSource(content, ext);
-      parsedTree = p?.tree;
-    } catch {
-      parsedTree = null;
-    }
-
-    if (parsedTree?.tokens) {
-      const tokens = parsedTree.tokens;
-
-      // Detect Event Dispatches (e.g. DispatchEventToEntity(Notify_..., ...))
-      for (let i = 0; i < tokens.length; i++) {
-        const t = tokens[i];
-        if (t.channel !== "syntax") continue;
-
-        // Check if token references a known event name
-        if (knownEvents.has(t.text)) {
-          // If this is not an event listener declaration header
-          const prev = tokens[i - 1]?.text;
-          const next = tokens[i + 1]?.text;
-          if (prev !== "event") {
-            const eventId = `event_${normalizeId(t.text)}`;
-            addEdge({
-              source: moduleId,
-              target: eventId,
-              relation: "publishes",
-              confidence: "EXTRACTED",
-              confidence_score: 1.0,
-              weight: 1.0,
-              source_file: relPath,
-              source_location: { line: t.line, column: t.column },
-            });
-          }
-        }
-      }
-
-      // Detect Cross-Module Calls: <Alias>.<Member>(...)
-      walkAst(parsedTree, (node) => {
-        if (node.kind === "BareCall" || node.kind === "ValueCall") {
-          // Find tokens immediately preceding the call's opening paren
-          const preTokens = [];
-          for (let i = tokens.length - 1; i >= 0; i--) {
-            const t = tokens[i];
-            if (t.channel !== "syntax") continue;
-            if (t.end <= node.start) {
-              preTokens.unshift(t);
-              if (preTokens.length >= 3) break;
-            }
-          }
-
-          if (preTokens.length >= 3) {
-            const [tObj, tDot, tMethod] = preTokens.slice(-3);
-            if (tDot.text === "." && tObj.text && tMethod.text) {
-              const alias = tObj.text;
-              const method = tMethod.text;
-
-              // Check if alias is a known imported module
-              const target = aliasMap.get(alias);
-              if (target) {
-                // If it's an event reference
-                if (knownEvents.has(method)) {
-                  addEdge({
-                    source: moduleId,
-                    target: `event_${normalizeId(method)}`,
-                    relation: "publishes",
-                    confidence: "EXTRACTED",
-                    confidence_score: 1.0,
-                    weight: 1.0,
-                    source_file: relPath,
-                    source_location: { line: tObj.line, column: tObj.column },
-                  });
-                } else if (!STOP_CALLS.has(method.toLowerCase()) && !method.startsWith("_")) {
-                  // Cross-module function call!
-                  const targetFuncId = `${target.moduleId}_${normalizeId(method)}`;
-                  if (nodes.has(targetFuncId)) {
-                    addEdge({
-                      source: moduleId,
-                      target: targetFuncId,
-                      relation: "calls",
-                      confidence: "EXTRACTED",
-                      confidence_score: 1.0,
-                      weight: 1.0,
-                      source_file: relPath,
-                      source_location: { line: tObj.line, column: tObj.column },
-                    });
-                  } else {
-                    // Call to target module
-                    addEdge({
-                      source: moduleId,
-                      target: target.moduleId,
-                      relation: "calls",
-                      confidence: "EXTRACTED",
-                      confidence_score: 1.0,
-                      weight: 1.0,
-                      source_file: relPath,
-                      source_location: { line: tObj.line, column: tObj.column },
-                    });
-                  }
-                }
-              }
-            }
-          }
-        }
-      });
     }
   }
 
-  // Phase 3: Docs Anchoring (Linking Markdown Docs to Code Modules)
-  if (docsDir && fs.existsSync(docsDir)) {
-    const docFiles = fs.readdirSync(docsDir).filter((f) => f.endsWith(".md"));
-    for (const docName of docFiles) {
-      const docPath = path.join(docsDir, docName);
-      const docRel = toRepoRelative(repoRoot, docPath);
-      const docId = `doc_${normalizeId(docName)}`;
-      const docContent = fs.readFileSync(docPath, "utf8");
-
-      addNode({
-        id: docId,
-        label: docName,
-        file_type: "document",
-        source_file: docRel,
-        source_location: null,
-        domain: "Documentation",
-        platform: "shared",
-        author: null,
-        captured_at: null,
-        contributor: null,
-        source_url: null,
-      });
-
-      // Match mentions of code modules or events in docs
-      for (const [filePath, ctx] of fileContexts) {
-        if (docContent.includes(ctx.label)) {
-          addEdge({
-            source: docId,
-            target: ctx.moduleId,
-            relation: "specifies",
-            confidence: "EXTRACTED",
-            confidence_score: 1.0,
-            weight: 1.0,
-            source_file: docRel,
-            source_location: null,
-          });
-        }
+  // Phase 3: doc anchoring (docs supplied as data by the service layer).
+  for (const doc of docs) {
+    const docId = `doc_${normalizeId(doc.name)}`;
+    addNode(mkNode({
+      id: docId, label: doc.name, file_type: "document",
+      source_file: doc.name, source_location: null,
+      domain: "Documentation", platform: "shared",
+    }));
+    for (const ctx of contexts.values()) {
+      if (doc.content.includes(ctx.label)) {
+        addEdge(mkEdge({
+          source: docId, target: ctx.moduleId, relation: "specifies",
+          source_file: doc.name, source_location: null,
+        }));
       }
     }
   }

@@ -21,9 +21,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lintSource } from "../src-v2/lint/engine.mjs";
-import { WorkspaceIndex } from "../src-v2/symbols/index.mjs";
-import { createFsHost } from "../src-v2/service/fs-host.mjs";
+import { lintSource } from "../src/lint/engine.mjs";
+import { WorkspaceIndex } from "../src/symbols/index.mjs";
+import { createFsHost } from "../src/service/fs-host.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repositoryRoot = resolve(packageRoot, "..", "..");

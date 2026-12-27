@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 
-import { findLintConfigFile, loadLintConfig, loadLintConfigFile, clearLintConfigCache } from "../src/lint/config.mjs";
+import { findLintConfigFile, loadLintConfig, loadLintConfigFile, clearLintConfigCache } from "../src/service/lint-config.mjs";
 import { applyBaseline, entriesFromResults, baselineFileKey } from "../src/lint/baseline.mjs";
 import { BUILTIN_RULES } from "../src/lint/rules/index.mjs";
 

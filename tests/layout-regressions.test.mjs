@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-import { formatSource } from "../src/printer.mjs";
+import { ConfigError } from "../src/config/registry.mjs";
+import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const graph = body => 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n' + body + '\n  }\n}\n';
@@ -51,7 +52,7 @@ test("binary continuations compose with compact spacing, tabs, parentheses and c
     graph('    var value = (alpha +\n      beta +\n      gamma)'), { printWidth: 25 });
 
   const output = check(source, undefined,
-    { indentUnit: '\t', continuationIndent: 2, printWidth: 15, wrap: { calls: "auto" } });
+    { indent: { style: "tab", continuation: 2 }, printWidth: 15, wrap: { calls: "auto" } });
   assert.ok(output.includes('\t\tUse(\n\t\t\talpha +\n\t\t\t\t\tbeta +\n\t\t\t\t\tgamma,'), output);
   for (const operator of ['*', '/', '%', '&', '^', '|']) {
     check(graph(`var total = alpha ${operator} beta ${operator} gamma ${operator} delta`),
@@ -87,7 +88,7 @@ test("nested commented collections retain their own sections with CRLF and force
 test("feature flags and pooling sources retain the reported layout contracts", () => {
   const flags = readFileSync(new URL('./fixtures/telemetry_flags.fcg', import.meta.url), 'utf8');
   const output = check(flags);
-  assert.match(output, /KillSwitchChestSystem\s*: true,\n\n\s*\/\/ The existing KillSwitch/);
+  assert.match(output, /KillSwitchChestSystem\s*: true,\r?\n\r?\n\s*\/\/ The existing KillSwitch/);
 
   for (const side of ['client', 'server']) {
     const source = readFileSync(new URL(`./fixtures/${side}_entity_manager.fcg`, import.meta.url), 'utf8');
@@ -114,7 +115,7 @@ test("preserve keeps partial parameter breaks in functions and event listeners",
     '  event OnReady(first int,\n    second int) {}\n}\n';
   check(source, expected, { printWidth: 15 });
   check(source, expected.replaceAll('    second', '\t\tsecond').replaceAll('  func', '\tfunc').replaceAll('  event', '\tevent'),
-    { indentUnit: '\t', printWidth: 15 });
+    { indent: { style: 'tab' }, printWidth: 15 });
 });
 
 test("event declarations and function types preserve parameter breaks independently of EOL", () => {
@@ -145,7 +146,7 @@ test("parameter auto/always/never remain available and preserve is limited to pa
   assert.ok(formatSource(source, 'fcg', { wrap: { calls: 'preserve' } }));
   assert.ok(formatSource(source, 'fcg', { wrap: { collections: 'preserve' } }));
   for (const name of ['conditions']) {
-    assert.throws(() => formatSource(source, 'fcc', { wrap: { [name]: 'preserve' } }), TypeError);
+    assert.throws(() => formatSource(source, 'fcc', { wrap: { [name]: 'preserve' } }), ConfigError);
   }
 });
 

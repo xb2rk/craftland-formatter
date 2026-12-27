@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { computeLineHunks, unifiedDiff } from "../src/diff.mjs";
+import { computeLineHunks, unifiedDiff } from "../src/service/diff.mjs";
 
 test("computeLineHunks: returns empty array for identical texts", () => {
   const source = "graph Demo {\n  func Action() {}\n}\n";

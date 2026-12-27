@@ -10,12 +10,12 @@
 
 import * as fs from "node:fs";
 import { dirname, resolve } from "node:path";
-import { discoverFiles } from "../src-v2/service/cli.mjs";
-import { lintSource } from "../src-v2/lint/engine.mjs";
-import { loadLintConfig, loadLintConfigFile } from "../src-v2/service/lint-config.mjs";
-import { applyBaseline, entriesFromResults } from "../src-v2/lint/baseline.mjs";
-import { WorkspaceIndex } from "../src-v2/symbols/index.mjs";
-import { createFsHost } from "../src-v2/service/fs-host.mjs";
+import { discoverFiles } from "../src/service/cli.mjs";
+import { lintSource } from "../src/lint/engine.mjs";
+import { loadLintConfig, loadLintConfigFile } from "../src/service/lint-config.mjs";
+import { applyBaseline, entriesFromResults } from "../src/lint/baseline.mjs";
+import { WorkspaceIndex } from "../src/symbols/index.mjs";
+import { createFsHost } from "../src/service/fs-host.mjs";
 
 function printHelp() {
   console.log(`

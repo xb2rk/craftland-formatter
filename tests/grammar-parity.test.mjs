@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src/format/format.mjs";
 
 const graph = body => 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n' + body + '\n}\n';
 const statement = body => graph('func Run() {\n' + body + '\n}');

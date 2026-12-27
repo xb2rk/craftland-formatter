@@ -1,28 +1,15 @@
 /**
  * @fileoverview Baseline suppression for lint diagnostics.
  *
- * A baseline file records pre-existing diagnostics (exact file + ruleId +
- * message) so CI can gate on NEW violations without a flag-day cleanup of
- * the whole tree — the same pattern as project-check's localization
- * baseline. Matching is deliberately exact (no line numbers): fixing a
- * baselined violation removes its entry on the next --baseline-update,
- * and editing the message re-surfaces the diagnostic for review.
- *
- * Paths are stored relative to the process working directory with forward
- * slashes, so baselines are portable inside one repository checkout.
- * Always run fclint from the repository root when using a baseline.
+ * A baseline records pre-existing diagnostics (exact file + ruleId +
+ * message) so CI can gate on NEW violations without a flag-day cleanup.
+ * Matching is exact (no line numbers). Paths are stored relative to the
+ * working directory with forward slashes.
  */
 
 import * as path from "node:path";
 
-/**
- * Normalize a file path for baseline storage/matching: absolute, then
- * relative to `cwd` when inside it, with `/` separators.
- *
- * @param {string} filePath
- * @param {string} [cwd]
- * @returns {string}
- */
+/** @param {string} filePath @param {string} cwd @returns {string} */
 export function baselineFileKey(filePath, cwd = process.cwd()) {
   const absolute = path.resolve(cwd, filePath);
   const relative = path.relative(path.resolve(cwd), absolute);
@@ -31,20 +18,15 @@ export function baselineFileKey(filePath, cwd = process.cwd()) {
 }
 
 /**
- * @param {string} filePath file the diagnostic came from (absolute or relative)
- * @param {string} ruleId
- * @param {string} message
+ * @param {string} filePath @param {string} ruleId @param {string} message
  * @param {string} [cwd]
- * @returns {string} composite match key
+ * @returns {string}
  */
 export function baselineKey(filePath, ruleId, message, cwd = process.cwd()) {
   return `${baselineFileKey(filePath, cwd)}\0${ruleId}\0${message}`;
 }
 
 /**
- * Build sorted, de-duplicated baseline entries from CLI-shaped results
- * (`[{ filePath, diagnostics: [{ ruleId, message }] }]`).
- *
  * @param {ReadonlyArray<{ filePath: string, diagnostics: readonly { ruleId: string, message: string }[] }>} results
  * @param {string} [cwd]
  * @returns {Array<{ file: string, ruleId: string, message: string }>}
@@ -67,9 +49,6 @@ export function entriesFromResults(results, cwd = process.cwd()) {
 }
 
 /**
- * Remove baselined diagnostics from CLI-shaped results, recomputing the
- * per-file error/warning counts and dropping now-empty files.
- *
  * @param {Array<{ filePath: string, diagnostics: any[], errorCount: number, warningCount: number }>} results
  * @param {ReadonlyArray<{ file: string, ruleId: string, message: string }>} entries
  * @param {string} [cwd]
@@ -82,7 +61,7 @@ export function applyBaseline(results, entries, cwd = process.cwd()) {
   for (const result of results) {
     const diagnostics = result.diagnostics.filter((diag) => {
       if (keys.has(baselineKey(result.filePath, diag.ruleId, diag.message, cwd))) {
-        suppressed++;
+        suppressed += 1;
         return false;
       }
       return true;
