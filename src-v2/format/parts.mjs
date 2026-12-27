@@ -19,7 +19,9 @@ import { countLineBreaks } from "../core/chars.mjs";
 
 export { hasLineBreakInRange } from "../core/chars.mjs";
 
-export const COMMENT_KINDS = new Set(["LINE_COMMENT", "COMMENT"]);
+import { COMMENT_KINDS } from "../resolve/tokens.mjs";
+
+export { COMMENT_KINDS };
 
 /** First index whose token end is > offset (tokens are sorted by start). */
 function lowerBoundByEnd(tokens, offset) {
