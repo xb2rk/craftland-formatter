@@ -1,11 +1,17 @@
 /**
- * @fileoverview VSCode-host core adapter (compatibility facade).
+ * @fileoverview VSCode-host composition root.
  *
  * `extension/src/extension.cjs` consumes a flat core object with the v1
  * function signatures (getFileIndex, getMemberCompletions, ...). This
  * adapter owns one WorkspaceIndex, lazily indexes files from disk or
  * editor buffers, and translates every call to the v2 query/service
  * APIs. The host itself only registers providers and maps DTOs.
+ *
+ * Cancellation accepts a real `AbortSignal` (the host bridges VSCode
+ * CancellationTokens into one) or a legacy checker function. When
+ * `options.persistPath` is given, the index snapshot is restored lazily
+ * (only into an empty index, so unsaved editor buffers always win) and
+ * re-saved after warmup and after debounced file updates.
  */
 
 import * as fs from "node:fs";
@@ -32,6 +38,7 @@ import {
   searchWorkspaceSymbols,
 } from "../symbols/query.mjs";
 import { collectSourceFiles } from "./files.mjs";
+import { createIndexStore } from "./index-store.mjs";
 
 /** @param {string} p @returns {boolean} */
 function isDirectory(p) {
@@ -94,10 +101,27 @@ function stdlibDirs() {
 }
 
 /**
+ * Normalise a cancellation argument: a real AbortSignal passes through,
+ * a legacy checker function gets an `{ aborted }` shim view.
+ * @param {unknown} value
+ * @returns {{ signal: object | undefined, isCancelled: () => boolean }}
+ */
+function asCancellation(value) {
+  if (value && typeof value === "object" && "aborted" in value) {
+    return { signal: value, isCancelled: () => value.aborted === true };
+  }
+  if (typeof value === "function") {
+    return { signal: { get aborted() { return value(); } }, isCancelled: () => value() === true };
+  }
+  return { signal: undefined, isCancelled: () => false };
+}
+
+/**
  * Create the host core object consumed by extension.cjs.
+ * @param {{ persistPath?: string }} [options]
  * @returns {object}
  */
-export function createExtensionCore() {
+export function createExtensionCore(options = {}) {
   const host = {
     exists: (p) => fs.existsSync(p),
     isDirectory,
@@ -106,7 +130,54 @@ export function createExtensionCore() {
     corePath: null,
     stdlibDirs: stdlibDirs(),
   };
-  const index = new WorkspaceIndex(host);
+  let index = new WorkspaceIndex(host);
+  const store = typeof options.persistPath === "string" && options.persistPath
+    ? createIndexStore(options.persistPath)
+    : null;
+  let restoreAttempted = false;
+  let persistTimer = null;
+
+  const readSourceOrNull = (p) => {
+    try {
+      return fs.readFileSync(p, "utf8");
+    } catch {
+      return null;
+    }
+  };
+
+  /** Restore the persisted snapshot once, only into a still-empty index. */
+  const maybeRestore = () => {
+    if (!store || restoreAttempted || index.entries.size > 0) return;
+    restoreAttempted = true;
+    try {
+      const restored = store.restore(host, readSourceOrNull);
+      if (restored && (restored.reused.length > 0 || restored.rebuilt.length > 0)) {
+        index = restored.index;
+      }
+    } catch {
+      // Corrupt snapshot: rebuild from sources as usual.
+    }
+  };
+
+  const persistNow = () => {
+    if (!store) return;
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    try {
+      store.save(index);
+    } catch {
+      // Persistence is best-effort; never surface cache IO to the editor.
+    }
+  };
+
+  const schedulePersist = () => {
+    if (!store) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(persistNow, 1000);
+    persistTimer.unref?.();
+  };
 
   const retargetHost = (anchorPath) => {
     if (!anchorPath) return;
@@ -137,6 +208,7 @@ export function createExtensionCore() {
   const ensureEntry = (filePath, content = null) => {
     if (!filePath) return null;
     retargetHost(filePath);
+    maybeRestore();
     if (content !== null && content !== undefined && index.getEntry(filePath)?.source !== content) {
       return index.setFile(filePath, content);
     }
@@ -183,6 +255,7 @@ export function createExtensionCore() {
 
   const workspaceFiles = (startPath) => {
     retargetHost(startPath);
+    maybeRestore();
     const root = findAssetsRoot(startPath, isDirectory) ?? startPath;
     return collectSourceFiles(root);
   };
@@ -196,11 +269,12 @@ export function createExtensionCore() {
     }
   };
 
-  const indexWorkspace = async (startPath, cancellationChecker = null) => {
+  const indexWorkspace = async (startPath, cancellation = null) => {
     if (!startPath) return false;
+    const { isCancelled } = asCancellation(cancellation);
     const files = workspaceFiles(startPath);
     for (let i = 0; i < files.length; i += 1) {
-      if (cancellationChecker?.()) return false;
+      if (isCancelled()) return false;
       indexOneFile(files[i]);
       if (i % 15 === 0) {
         await new Promise((resolvePromise) => setImmediate(resolvePromise));
@@ -209,11 +283,12 @@ export function createExtensionCore() {
     return true;
   };
 
-  const indexWorkspaceSync = (startPath, cancellationChecker = null) => {
+  const indexWorkspaceSync = (startPath, cancellation = null) => {
     if (!startPath) return false;
+    const { isCancelled } = asCancellation(cancellation);
     const files = workspaceFiles(startPath);
     for (const file of files) {
-      if (cancellationChecker?.()) return false;
+      if (isCancelled()) return false;
       indexOneFile(file);
     }
     return true;
@@ -296,25 +371,33 @@ export function createExtensionCore() {
       return entry?.foldingRanges ?? [];
     },
 
-    searchWorkspaceSymbols(startPath, query, maxResults = 50, cancellationChecker = null) {
-      const completed = indexWorkspaceSync(startPath, cancellationChecker);
+    searchWorkspaceSymbols(startPath, query, maxResults = 50, cancellation = null) {
+      const { signal } = asCancellation(cancellation);
+      const completed = indexWorkspaceSync(startPath, cancellation);
       if (!completed) return [];
-      const signal = cancellationChecker
-        ? { get aborted() { return cancellationChecker(); } }
-        : undefined;
       return searchWorkspaceSymbols(index, query, { maxResults, signal });
     },
 
-    async warmupWorkspaceIndex(startPath, cancellationChecker = null) {
-      await indexWorkspace(startPath, cancellationChecker);
+    async warmupWorkspaceIndex(startPath, cancellation = null) {
+      const completed = await indexWorkspace(startPath, cancellation);
+      if (completed) persistNow();
+    },
+
+    /** Flush the persisted snapshot now (host dispose path). */
+    persistIndex() {
+      persistNow();
     },
 
     updateFileIndex(filePath, content) {
-      if (filePath && typeof content === "string") index.setFile(filePath, content);
+      if (filePath && typeof content === "string") {
+        index.setFile(filePath, content);
+        schedulePersist();
+      }
     },
 
     removeFileFromIndex(filePath) {
       index.removeFile(filePath);
+      schedulePersist();
     },
 
     clearIndexCache() {

@@ -366,8 +366,11 @@ test("extension build copies runtime, schema and user docs without the developme
   const target = join(directory, "dist");
   const files = copyExtensionRuntime(target);
 
-  assert.equal(files.length, 71);
+  assert.equal(files.length, 77);
   assert.equal(fs.existsSync(join(target, "config-paths.generated.cjs")), true);
+  for (const hostModule of ["shared", "edits", "config-bridge", "diagnostics", "commands", "providers"]) {
+    assert.equal(fs.existsSync(join(target, "host", hostModule + ".cjs")), true, hostModule);
+  }
   assert.equal(fs.existsSync(join(target, "core", "symbols", "extractor.mjs")), true);
   assert.equal(fs.existsSync(join(target, "core", "symbols", "query.mjs")), true);
   assert.equal(fs.existsSync(join(target, "core", "service", "extension-core.mjs")), true);
@@ -394,6 +397,31 @@ test("extension build copies runtime, schema and user docs without the developme
   const builtAdapter = require(join(target, "extension.cjs"));
   assert.equal(typeof builtAdapter.activate, "function");
   assert.equal(extensionPackage.main, "./dist/extension.cjs");
+}));
+
+test("extension core persists the workspace index and honours AbortSignal cancellation", () => fixture(async (directory) => {
+  const file = join(directory, "Demo.fcg");
+  fs.writeFileSync(file, compact);
+  const persistPath = join(directory, "state", "workspace-index.json");
+
+  const first = createExtensionCore({ persistPath });
+  await first.warmupWorkspaceIndex(file);
+  first.persistIndex();
+  assert.equal(fs.existsSync(persistPath), true);
+
+  // Fresh core over the same snapshot: the entry is restored from disk
+  // (hash-verified) without a reparse-driven rebuild being required.
+  const second = createExtensionCore({ persistPath });
+  const entry = second.getFileIndex(file);
+  assert.ok(entry?.symbols?.some((symbol) => symbol.name === "Demo"), "restored symbols include the graph");
+
+  // Real AbortSignal and legacy checker both cancel search.
+  const controller = new AbortController();
+  controller.abort();
+  assert.deepEqual(second.searchWorkspaceSymbols(directory, "Demo", 50, controller.signal), []);
+  assert.deepEqual(second.searchWorkspaceSymbols(directory, "Demo", 50, () => true), []);
+  const found = second.searchWorkspaceSymbols(directory, "Noop", 50, new AbortController().signal);
+  assert.ok(found.some((symbol) => symbol.name === "Noop"), "live signal searches normally");
 }));
 
 test("editor provider and CLI use identical config and output for unsaved text", () => fixture(async (directory) => {
