@@ -213,7 +213,7 @@ const check = process.argv.includes("--check");
 
 for (const [path, content] of outputs) {
   if (check) {
-    if (readFileSync(path, "utf8") !== content) {
+    if (readFileSync(path, "utf8").replaceAll("\r\n", "\n") !== content) {
       throw new Error(`${path.pathname} is stale; run node scripts/gen-config-artifacts.mjs`);
     }
   } else {

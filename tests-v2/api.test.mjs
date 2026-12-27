@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import * as api from "../src-v2/index.mjs";
+
+test("public facade exports exactly the supported surface", () => {
+  assert.deepEqual(Object.keys(api).sort(), [
+    "ConfigError",
+    "NodeKind",
+    "OPTIONS",
+    "SourceText",
+    "createNode",
+    "createSourceText",
+    "defaultLeaves",
+    "isNodeKind",
+    "isObject",
+    "lexSource",
+    "nestLeaves",
+    "optionLeaves",
+    "printerOptions",
+    "validateLeaf",
+  ]);
+});
+
+test("facade entries are wired to the real implementations", () => {
+  assert.equal(typeof api.lexSource, "function");
+  assert.equal(api.NodeKind.SwitchStatement, "SwitchStatement");
+  assert.equal(api.NodeKind.SwitchClause, "SwitchClause");
+  assert.equal(api.isNodeKind("SwitchClause"), true);
+  assert.equal(api.isNodeKind("Nope"), false);
+  const node = api.createNode(api.NodeKind.File, 0, 3);
+  assert.deepEqual(node, { kind: "File", start: 0, end: 3, children: [] });
+  assert.throws(() => api.createNode("Nope", 0, 1), TypeError);
+});
