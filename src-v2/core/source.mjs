@@ -8,6 +8,8 @@
  * @typedef {{ line: number, column: number }} LineCol 1-based line and column.
  */
 
+import { CR, LF } from "./chars.mjs";
+
 /** Immutable source text plus its line-start index. */
 export class SourceText {
   /** @type {string} */
@@ -25,10 +27,10 @@ export class SourceText {
     const starts = [0];
     for (let index = 0; index < text.length; index += 1) {
       const ch = text[index];
-      if (ch === "\r") {
-        if (text[index + 1] === "\n") index += 1;
+      if (ch === CR) {
+        if (text[index + 1] === LF) index += 1;
         starts.push(index + 1);
-      } else if (ch === "\n") {
+      } else if (ch === LF) {
         starts.push(index + 1);
       }
     }
@@ -87,7 +89,7 @@ export class SourceText {
     const start = this.#lineStarts[clampedLine - 1];
     const lineEnd = clampedLine < this.lineCount ? this.#lineStarts[clampedLine] : this.length;
     let contentEnd = start;
-    while (contentEnd < lineEnd && this.#text[contentEnd] !== "\n" && this.#text[contentEnd] !== "\r") {
+    while (contentEnd < lineEnd && this.#text[contentEnd] !== LF && this.#text[contentEnd] !== CR) {
       contentEnd += 1;
     }
     const clampedColumn = Math.max(Math.trunc(column) || 1, 1);

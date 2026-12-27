@@ -10,7 +10,11 @@
  * and any numeric literal may take an imaginary `i` suffix.
  */
 
+import { isLineBreakChar } from "../core/chars.mjs";
 import { SCANNER_KINDS } from "./tokens.mjs";
+
+/** Length of one escape sequence (`\` + escaped char) inside quoted literals. */
+const ESCAPE_SEQUENCE_LENGTH = 2;
 
 /** @param {string} ch @returns {boolean} */
 const isDecimalDigit = (ch) => ch >= "0" && ch <= "9";
@@ -241,11 +245,11 @@ export function scanQuotedEnd(source, start, quote) {
   while (end < source.length) {
     const ch = source[end];
     if (ch === "\\") {
-      end += Math.min(2, source.length - end);
+      end += Math.min(ESCAPE_SEQUENCE_LENGTH, source.length - end);
       continue;
     }
     if (ch === quote) return { end: end + 1, closed: true };
-    if (ch === "\n" || ch === "\r") break;
+    if (isLineBreakChar(ch)) break;
     end += 1;
   }
   return { end, closed: false };

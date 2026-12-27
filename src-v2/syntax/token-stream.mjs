@@ -9,6 +9,7 @@
  * so line-break facts are derived here from token line numbers.
  */
 
+import { hasLineBreakInRange } from "../core/chars.mjs";
 import { lexSource } from "../lex/lexer.mjs";
 
 /**
@@ -72,9 +73,7 @@ export class TokenStream {
    * @returns {boolean}
    */
   hasLineBreakBetween(from, to) {
-    if (to <= from) return false;
-    const slice = this.source.slice(from, Math.min(to, this.source.length));
-    return slice.includes("\n") || slice.includes("\r");
+    return hasLineBreakInRange(this.source, from, to);
   }
 }
 

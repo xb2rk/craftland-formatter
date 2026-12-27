@@ -1,0 +1,612 @@
+/**
+ * @fileoverview Printer core: part partitioning, entry/block layout,
+ * group items, logical chains and alignment. Node-family specifics live
+ * in `families/*.mjs` handlers dispatched from here — adding a node kind
+ * means adding one handler entry there, not editing this machinery.
+ */
+
+import {
+  concat, emptyText, flatWidthOf, group, hardline, ifBreak, indent, line, softline, spaceText, text, verbatim,
+} from "./doc.mjs";
+import {
+  COMMENT_KINDS, buildParts, countBlanksInRange, hasLineBreakInRange,
+} from "./parts.mjs";
+import { BLOCK_KINDS, GROUP_KINDS, separator as separateParts } from "./spacing.mjs";
+import { expressionHandlers } from "./families/expressions.mjs";
+import { statementHandlers } from "./families/statements.mjs";
+import { declarationHandlers } from "./families/declarations.mjs";
+
+const HANDLERS = { ...expressionHandlers, ...statementHandlers, ...declarationHandlers };
+
+const ENTRY_KINDS = new Set([
+  "Import", "Graph", "TypeDefine", "AliasDefine", "FuncPointDefine", "Enum",
+  "Tuple", "Component", "Function", "EventListener", "Field", "Property",
+  "ReturnStatement", "BreakStatement", "ContinueStatement",
+  "ExpressionStatement", "LocalVariable", "Assignment", "SelfAssignment",
+  "FunctionPointAssignment", "IfStatement", "ForStatement", "WhileStatement",
+  "SwitchStatement",
+]);
+
+const OPERATOR_TIERS = Object.freeze({
+  "&&": 0, "||": 0, "|": 1, "^": 2, "&": 3, "+": 4, "-": 4, "*": 5, "/": 5, "%": 5,
+});
+const PREFIX_CONTEXT_TEXTS = new Set([
+  "=", ":=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
+  "+", "-", "*", "/", "%", "&", "|", "^", "&&", "||", "==", "!=", "<", ">",
+  "<=", ">=", "as", "in", "!", "~", "return", "(", "[", "{", ",", ":",
+]);
+
+/** Lower-bound index of the first token with end > offset (tokens are sorted). */
+function tokenIndexAfter(tokens, offset) {
+  let low = 0;
+  let high = tokens.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (tokens[mid].end <= offset) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+export class PrinterContext {
+  /**
+   * @param {{
+   *   source: string,
+   *   tokens: readonly import("../lex/tokens.mjs").Token[],
+   *   style: import("./style.mjs").FormatStyle,
+   *   ignored: readonly { start: number, end: number, absolute?: boolean }[]
+   * }} args
+   */
+  constructor({ source, tokens, style, ignored }) {
+    this.source = source;
+    this.tokens = tokens;
+    this.style = style;
+    this.ignored = ignored;
+    this.partsCache = new WeakMap();
+  }
+
+  /** @returns {import("../lex/tokens.mjs").Token[]} */
+  get syntaxTokens() {
+    if (!this._syntaxTokens) {
+      this._syntaxTokens = this.tokens.filter((token) => token.channel === "syntax");
+    }
+    return this._syntaxTokens;
+  }
+
+  /**
+   * @param {number} start @param {number} end
+   * @returns {import("../lex/tokens.mjs").Token[]}
+   */
+  syntaxTokensBetween(start, end) {
+    const from = tokenIndexAfter(this.syntaxTokens, start);
+    const result = [];
+    for (let i = from; i < this.syntaxTokens.length; i += 1) {
+      const token = this.syntaxTokens[i];
+      if (token.start >= end) break;
+      result.push(token);
+    }
+    return result;
+  }
+
+  /**
+   * @param {import("../syntax/ast.mjs").SyntaxNode} node
+   * @param {number} [start] @param {number} [end]
+   * @returns {import("./parts.mjs").Part[]}
+   */
+  parts(node, start = node.start, end = node.end) {
+    let byRange = this.partsCache.get(node);
+    if (!byRange) {
+      byRange = new Map();
+      this.partsCache.set(node, byRange);
+    }
+    const key = start + ":" + end;
+    let cached = byRange.get(key);
+    if (!cached) {
+      cached = buildParts(this.source, this.tokens, node.children, start, end, this.ignored);
+      byRange.set(key, cached);
+    }
+    return cached;
+  }
+
+  /** @param {import("../syntax/ast.mjs").SyntaxNode} node @returns {import("./parts.mjs").Part[]} */
+  partsOf(node) {
+    return this.parts(node, node.start, node.end);
+  }
+
+  /**
+   * Index range [from, to) into syntaxTokens covering [start, end),
+   * found by binary search (no allocation, unlike slicing the tokens).
+   * @param {number} start @param {number} end
+   * @returns {[number, number]}
+   */
+  syntaxIndexRange(start, end) {
+    const tokens = this.syntaxTokens;
+    let lo = 0;
+    let hi = tokens.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (tokens[mid].end <= start) lo = mid + 1;
+      else hi = mid;
+    }
+    const from = lo;
+    hi = tokens.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (tokens[mid].start < end) lo = mid + 1;
+      else hi = mid;
+    }
+    return [from, lo];
+  }
+
+  /**
+   * First/last syntax tokens of a delimited node span.
+   * @param {import("../syntax/ast.mjs").SyntaxNode} node
+   * @returns {{ open: import("../lex/tokens.mjs").Token | null, close: import("../lex/tokens.mjs").Token | null }}
+   */
+  openClose(node) {
+    const [from, to] = this.syntaxIndexRange(node.start, node.end);
+    return { open: this.syntaxTokens[from] ?? null, close: this.syntaxTokens[to - 1] ?? null };
+  }
+
+  /** @param {import("../syntax/ast.mjs").SyntaxNode} tree @returns {import("./doc.mjs").Doc} */
+  printFile(tree) {
+    return this.printEntries(this.partsOf(tree), "File");
+  }
+
+  /**
+   * @param {import("../syntax/ast.mjs").SyntaxNode} node
+   * @param {"bare" | "value"} [hint] Call-usage hint for the trailing-comma contract.
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printNode(node, hint) {
+    // A pragma-protected entry prints byte-for-byte; enclosing blocks
+    // still format normally (entries are widened by collectPragmas).
+    if (ENTRY_KINDS.has(node.kind)) {
+      const range = this.ignored.find((r) => r.start < node.end && r.end > node.start);
+      if (range && range.start <= node.start && range.end >= node.end) {
+        return verbatim(this.source.slice(node.start, node.end), range.absolute === true);
+      }
+    }
+    const handler = HANDLERS[node.kind];
+    if (handler) return handler(this, node, hint);
+    if (BLOCK_KINDS.has(node.kind)) return this.printBlock(node);
+    if (GROUP_KINDS.has(node.kind)) return this.printGroup(node, hint);
+    return this.printGeneric(node);
+  }
+
+  /** @param {import("../syntax/ast.mjs").SyntaxNode} node @returns {import("./doc.mjs").Doc} */
+  printGeneric(node) {
+    const parts = this.partsOf(node);
+    return group(this.printParts(parts, node.kind), this.logicalMode(parts));
+  }
+
+  /**
+   * @param {import("./parts.mjs").Part} part
+   * @param {string} owner
+   * @param {"bare" | "value"} [callHint] Usage inherited from an enclosing
+   *   expression statement; threaded through the Expression wrapper so the
+   *   trailing-comma contract sees the outermost context.
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printPart(part, owner, callHint) {
+    if (part.type === "ignored") return verbatim(part.text, part.absolute === true);
+    if (part.type === "node") {
+      let hint = callHint;
+      if (part.node.kind === "Call" && !hint) {
+        hint = owner === "ExpressionStatement" ? "bare" : "value";
+      }
+      if (part.node.kind === "Expression" && (hint === "bare" || owner === "ExpressionStatement")) {
+        hint = "bare";
+      }
+      return this.printNode(part.node, hint);
+    }
+    return COMMENT_KINDS.has(part.token.kind) || part.token.line !== part.token.endLine
+      ? verbatim(part.text)
+      : text(part.text);
+  }
+
+  /**
+   * @param {readonly import("./parts.mjs").Part[]} parts
+   * @param {string} owner
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printSequence(parts, owner, hint) {
+    const docs = [];
+    let previous;
+    let beforePrevious;
+    for (const part of parts) {
+      if (previous) docs.push(separateParts(this.source, this.style, previous, part, owner, beforePrevious));
+      docs.push(this.printPart(part, owner, hint));
+      beforePrevious = previous;
+      previous = part;
+    }
+    return concat(...docs);
+  }
+
+  /** Break opportunities at the lowest-binding operator tier present. */
+  expressionBreaks(parts) {
+    let bestTier = Infinity;
+    let best = [];
+    let foundLogical = false;
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      const part = parts[i];
+      if (part.type !== "token") continue;
+      const tier = OPERATOR_TIERS[part.text];
+      if (tier === undefined) continue;
+      if (PREFIX_CONTEXT_TEXTS.has(parts[i - 1].text)) continue;
+      if (tier === 0) foundLogical = true;
+      if (tier < bestTier) {
+        bestTier = tier;
+        best = [i];
+        if (tier === 0) {
+          for (let j = i + 1; j < parts.length - 1; j += 1) {
+            const next = parts[j];
+            if (next.type === "token" && (next.text === "&&" || next.text === "||") &&
+                !PREFIX_CONTEXT_TEXTS.has(parts[j - 1].text)) {
+              best.push(j);
+            }
+          }
+          break;
+        }
+      } else if (tier === bestTier) {
+        best.push(i);
+      }
+    }
+    void foundLogical;
+    return best;
+  }
+
+  /** @param {readonly import("./parts.mjs").Part[]} parts @returns {"auto" | "always" | "never"} */
+  logicalMode(parts) {
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      const part = parts[i];
+      if (part.type === "token" && (part.text === "&&" || part.text === "||")) {
+        return this.style.wrap.conditions;
+      }
+    }
+    return "auto";
+  }
+
+  /**
+   * Print a part sequence, breaking at lowest-tier operators with
+   * continuation indent on subsequent operands (GRAMMAR §12.6–§12.7).
+   * @param {readonly import("./parts.mjs").Part[]} parts
+   * @param {string} owner
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printParts(parts, owner, hint) {
+    const breaks = this.expressionBreaks(parts);
+    if (breaks.length === 0) return this.printSequence(parts, owner, hint);
+    const docs = [];
+    let start = 0;
+    for (let i = 0; i <= breaks.length; i += 1) {
+      const end = i < breaks.length ? breaks[i] + 1 : parts.length;
+      const operand = parts.slice(start, end);
+      if (start > 0) {
+        const sep = separateParts(this.source, this.style, parts[start - 1], parts[start], owner, parts[start - 2]);
+        docs.push(sep.type === "text" ? (sep.value ? line : softline) : sep);
+      }
+      docs.push(group(this.printParts(operand, owner, hint), this.logicalMode(operand)));
+      start = end;
+    }
+    return concat(docs[0], indent(concat(...docs.slice(1)), this.style.continuationIndent));
+  }
+
+  /** Boundary between two block/file entries, honouring blank-line policy. */
+  entryBoundary(previous, entry, owner) {
+    if (entry.type === "token" && COMMENT_KINDS.has(entry.token.kind) &&
+        !hasLineBreakInRange(this.source, previous.end, entry.start)) {
+      return text("  ");
+    }
+    const blanks = countBlanksInRange(this.source, previous.end, entry.start);
+    let policy = "preserve";
+    const prevIsImport = previous.node?.kind === "Import";
+    const entryIsImport = entry.node?.kind === "Import";
+    if (owner === "File" && prevIsImport && entry.node && !entryIsImport) {
+      policy = this.style.blankLines.afterImports;
+    } else if (owner === "GraphBlock" &&
+        ((previous.node && ["Function", "EventListener"].includes(previous.node.kind)) ||
+         (entry.node && ["Function", "EventListener"].includes(entry.node.kind)))) {
+      policy = this.style.blankLines.betweenFunctions;
+    } else if (["GraphBlock", "DeclarationBlock"].includes(owner) && previous.node && entry.node) {
+      policy = this.style.blankLines.betweenMembers;
+    }
+    const requested = policy === "always" ? Math.max(1, blanks) : policy === "never" ? 0 : blanks;
+    const blankCount = Math.min(this.style.blankLines.maxConsecutive, requested);
+    return concat(hardline, ...Array(blankCount).fill(hardline));
+  }
+
+  /**
+   * @param {readonly import("./parts.mjs").Part[]} parts
+   * @param {string} owner
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printEntries(parts, owner) {
+    const aligned = this.alignedEntryDocs(parts, owner);
+    const docs = [];
+    let previous;
+    for (const entry of parts) {
+      if (previous) docs.push(this.entryBoundary(previous, entry, owner));
+      docs.push(aligned.get(entry) ?? this.printPart(entry, owner));
+      previous = entry;
+    }
+    return concat(...docs);
+  }
+
+  /** Alignment overrides for consecutive field/enum entries in a block. */
+  alignedEntryDocs(parts, owner) {
+    const result = new Map();
+    let alignable = null;
+    if (owner === "GraphBlock" && this.style.alignment.fields) alignable = new Set(["Field", "Property"]);
+    if (owner === "DeclarationBlock") {
+      alignable = new Set();
+      if (this.style.alignment.fields) { alignable.add("Field"); alignable.add("Property"); }
+      if (this.style.alignment.enums) alignable.add("EnumMember");
+      if (alignable.size === 0) alignable = null;
+    }
+    if (!alignable) return result;
+
+    let run = [];
+    const flush = () => {
+      if (run.length < 2) { run = []; return; }
+      const measured = run.map((entry) => {
+        const entryParts = this.partsOf(entry.node);
+        const eqIndex = entryParts.findIndex((p) => p.type === "token" && p.text === "=");
+        if (eqIndex < 0) return { entry, entryParts, eqIndex, width: null };
+        const before = this.printSequence(entryParts.slice(0, eqIndex), entry.node.kind);
+        return { entry, entryParts, eqIndex, width: flatWidthOf(before) };
+      });
+      const widths = measured.map((m) => m.width).filter((w) => w !== null);
+      if (widths.length >= 2) {
+        const max = Math.max(...widths);
+        for (const m of measured) {
+          if (m.width === null) continue;
+          const pad = " ".repeat(max - m.width + 1);
+          result.set(m.entry, concat(
+            this.printSequence(m.entryParts.slice(0, m.eqIndex), m.entry.node.kind),
+            text(pad),
+            this.printSequence(m.entryParts.slice(m.eqIndex), m.entry.node.kind),
+          ));
+        }
+      }
+      run = [];
+    };
+
+    for (const part of parts) {
+      if (part.type === "node" && alignable.has(part.node.kind)) run.push(part);
+      else flush();
+    }
+    flush();
+    return result;
+  }
+
+  /** @param {import("../syntax/ast.mjs").SyntaxNode} node @returns {import("./doc.mjs").Doc} */
+  printBlock(node) {
+    const { open, close } = this.openClose(node);
+    if (!open || !close) return text("{}");
+    const entries = this.parts(node, open.end, close.start);
+    if (entries.length === 0) return text("{}");
+    return concat(
+      text("{"),
+      indent(concat(hardline, this.printEntries(entries, node.kind)), 1),
+      hardline,
+      text("}"),
+    );
+  }
+
+  /** Switch block: clauses flush with the switch statement (GRAMMAR §7.10 snippet). */
+  printSwitchBlock(node) {
+    const { open, close } = this.openClose(node);
+    if (!open || !close) return text("{}");
+    const entries = this.parts(node, open.end, close.start);
+    if (entries.length === 0) return text("{}");
+    return concat(text("{"), hardline, this.printEntries(entries, "SwitchBlock"), hardline, text("}"));
+  }
+
+  /** Switch clause: header line, body indented one extra level. */
+  printSwitchClause(node) {
+    const parts = this.partsOf(node);
+    const colonIndex = parts.findIndex((p) => p.type === "token" && p.text === ":");
+    const headerParts = colonIndex >= 0 ? parts.slice(0, colonIndex + 1) : parts;
+    const bodyParts = colonIndex >= 0 ? parts.slice(colonIndex + 1) : [];
+    const headerDoc = this.printSequence(headerParts, node.kind);
+    const bodyNodes = bodyParts.filter((p) => p.type === "node" || p.type === "ignored");
+    if (bodyNodes.length === 0 && !bodyParts.some((p) => p.type === "token")) return headerDoc;
+    if (bodyParts.length === 0) return headerDoc;
+    return concat(headerDoc, indent(concat(hardline, this.printEntries(bodyParts, node.kind)), 1));
+  }
+
+  /**
+   * Find the opener matching the last syntax token of a group node span.
+   * @returns {{ open: object, close: object, openIndex: number } | null}
+   */
+  findGroupOpenClose(node) {
+    const tokens = this.syntaxTokens;
+    const [from, to] = this.syntaxIndexRange(node.start, node.end);
+    if (to - from < 2) return null;
+    const close = tokens[to - 1];
+    const openerFor = { ")": "(", "]": "[", "}": "{", ">": "<" }[close.text];
+    if (!openerFor) return null;
+    let depth = 0;
+    for (let i = to - 1; i >= from; i -= 1) {
+      if (tokens[i].text === close.text) depth += 1;
+      else if (tokens[i].text === openerFor) {
+        depth -= 1;
+        if (depth === 0) return { open: tokens[i], close, openIndex: i - from };
+      }
+    }
+    return null;
+  }
+
+  /** Split interior parts into comma-separated items (dropping a trailing comma). */
+  splitItems(parts) {
+    const items = [[]];
+    for (const part of parts) {
+      if (part.type === "token" && part.text === ",") items.push([]);
+      else items.at(-1).push(part);
+    }
+    if (items.length > 1 && items.at(-1).length === 0) items.pop();
+    if (items.length === 1 && items[0].length === 0) return [];
+    return items;
+  }
+
+  /** @param {"auto" | "always" | "never" | "preserve"} setting @param {boolean} hasBreak */
+  wrapMode(setting, hasBreak) {
+    if (setting === "preserve") return hasBreak ? "always" : "never";
+    return setting;
+  }
+
+  /**
+   * Alignment for broken collections: pad before ':'/'=' to a shared column.
+   * @returns {import("./doc.mjs").Doc[] | null}
+   */
+  alignCollectionItems(items, kind) {
+    if (kind !== "Collection" || !this.style.alignment.collections) return null;
+    const measured = items.map((itemParts) => {
+      const sepIndex = itemParts.findIndex((p) =>
+        p.type === "token" && (p.text === ":" || p.text === "="));
+      if (sepIndex < 0) return null;
+      const keyDoc = group(this.printParts(itemParts.slice(0, sepIndex), kind), "never");
+      return { sepIndex, sepText: itemParts[sepIndex].text, width: flatWidthOf(keyDoc), keyDoc };
+    });
+    const widths = measured.filter(Boolean).map((m) => m.width);
+    if (widths.length < 2) return null;
+    const max = Math.max(...widths);
+    return items.map((itemParts, index) => {
+      const m = measured[index];
+      if (!m) return group(this.printParts(itemParts, kind), this.logicalMode(itemParts));
+      const spaces = " ".repeat(max - m.width + (m.sepText === "=" ? 1 : 0));
+      return concat(
+        m.keyDoc,
+        text(spaces + m.sepText + " "),
+        this.printParts(itemParts.slice(m.sepIndex + 1), kind),
+      );
+    });
+  }
+
+  /** Collection with inner comments: rows keep leading/trailing attachment. */
+  printCommentedCollection(node, open, close, interior, headParts) {
+    const rows = [];
+    let row = { parts: [], leading: [], trailing: [] };
+    let boundary = open.end;
+    for (const part of interior) {
+      if (part.type === "token" && part.text === ",") {
+        row.end = part.end;
+        rows.push(row);
+        row = { parts: [], leading: [], trailing: [] };
+        boundary = part.end;
+      } else if (part.type === "token" && COMMENT_KINDS.has(part.token.kind) && row.parts.length === 0) {
+        if (rows.length > 0 && !hasLineBreakInRange(this.source, boundary, part.start)) {
+          rows.at(-1).trailing.push(part);
+        } else {
+          row.leading.push(part);
+        }
+        boundary = part.end;
+      } else {
+        row.parts.push(part);
+      }
+    }
+    const footer = row.parts.length === 0 ? row.leading : [];
+    if (row.parts.length > 0) rows.push(row);
+
+    const docs = [];
+    for (const r of rows) {
+      for (const comment of r.leading) {
+        docs.push(hardline, this.printPart(comment, node.kind));
+      }
+      docs.push(
+        hardline,
+        group(this.printParts(r.parts, node.kind), this.logicalMode(r.parts)),
+        text(","),
+      );
+      for (const comment of r.trailing) {
+        docs.push(text("  "), this.printPart(comment, node.kind));
+      }
+    }
+    for (const comment of footer) {
+      docs.push(hardline, this.printPart(comment, node.kind));
+    }
+    docs.push(hardline, text(close.text));
+    const headDoc = headParts.length ? this.printSequence(headParts, node.kind) : emptyText;
+    return concat(headDoc, text(open.text), indent(concat(...docs), 1));
+  }
+
+  /**
+   * Print a delimited group node (call, collection, parameter list, …)
+   * applying the trailing-comma contract of GRAMMAR §12.5.
+   * @param {import("../syntax/ast.mjs").SyntaxNode} node
+   * @param {"bare" | "value"} [hint]
+   * @returns {import("./doc.mjs").Doc}
+   */
+  printGroup(node, hint) {
+    const found = this.findGroupOpenClose(node);
+    if (!found) return this.printGeneric(node);
+    const { open, close } = found;
+    const headParts = this.parts(node, node.start, open.start);
+    const interior = this.parts(node, open.end, close.start);
+    const kind = node.kind;
+
+    if (interior.some((p) => p.type === "ignored")) {
+      return verbatim(this.source.slice(node.start, node.end));
+    }
+    const hasComment = interior.some((p) => p.type === "token" && COMMENT_KINDS.has(p.token.kind));
+    if (hasComment && kind === "Collection") {
+      return this.printCommentedCollection(node, open, close, interior, headParts);
+    }
+    if (hasComment && kind !== "Collection") {
+      // Safety fallback (v1 contract): commented non-collection groups keep
+      // their exact bytes rather than risking comment re-attachment.
+      return verbatim(this.source.slice(node.start, node.end));
+    }
+
+    const headDoc = headParts.length ? this.printSequence(headParts, kind) : emptyText;
+    if (kind === "Decorator") {
+      return group(concat(headDoc, text(open.text), this.printSequence(interior, kind), text(close.text)), "never");
+    }
+
+    const items = this.splitItems(interior);
+    if (items.length === 0) {
+      return concat(headDoc, text(open.text + close.text));
+    }
+
+    let mode = "never";
+    let trailingAllowed = false;
+    const hasBreak = hasLineBreakInRange(this.source, open.end, close.start);
+    if (kind === "Call") {
+      trailingAllowed = hint === "bare";
+      mode = this.wrapMode(this.style.wrap.calls, hasBreak);
+    } else if (kind === "Collection" || kind === "LocalizedString") {
+      trailingAllowed = kind === "Collection";
+      const setting = this.style.wrap.collections;
+      mode = setting === "preserve" ? (hasBreak ? "always" : "never")
+        : setting === "auto" && hasBreak ? "always"
+        : setting;
+    } else if (kind === "ParameterList") {
+      mode = this.wrapMode(this.style.wrap.parameters, hasBreak);
+    } else if (kind === "Parenthesized") {
+      mode = this.logicalMode(interior);
+    }
+
+    const aligned = this.alignCollectionItems(items, kind);
+    const printedItems = aligned ?? items.map((itemParts) =>
+      group(this.printParts(itemParts, kind), this.logicalMode(itemParts)));
+
+    const separated = [];
+    for (let i = 0; i < printedItems.length; i += 1) {
+      if (i > 0) {
+        separated.push(text(","), this.style.spacing.comma === "compact" ? softline : line);
+      }
+      separated.push(printedItems[i]);
+    }
+
+    const padding = kind === "Collection" && this.style.spacing.brackets === "spaced" ? line : softline;
+    const content = concat(padding, ...separated, trailingAllowed ? ifBreak(text(",")) : emptyText);
+    const closing = trailingAllowed ? ifBreak(hardline, padding) : emptyText;
+    return group(
+      concat(headDoc, text(open.text), ifBreak(indent(content, 1), content), closing, text(close.text)),
+      mode,
+    );
+  }
+}
+
+export { spaceText };

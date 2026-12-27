@@ -18,7 +18,7 @@ import { KEYWORDS } from "../lex/lexicon.generated.mjs";
 import { createSourceText } from "../core/source.mjs";
 import { NodeKind, createNode } from "./ast.mjs";
 import { PARSE_DIAGNOSTIC_CODES as C } from "./diagnostics.mjs";
-import { createTokenStream } from "./token-stream.mjs";
+import { TokenStream, createTokenStream } from "./token-stream.mjs";
 
 const N = NodeKind;
 const kindOfSpelling = (spelling) => KEYWORDS[spelling];
@@ -47,6 +47,11 @@ const VECTOR_HEADS = new Set(["Vector2", "Vector3", "Quaternion"]);
 const STATEMENT_KEYWORDS = new Set([
   "for", "if", "while", "switch", "var", "return", "break", "continue",
 ]);
+const AFTER_TYPE_ARGUMENTS = new Set([
+  "{", ".", "(", "[", ")", "]", "}", ":", ";", "=", ":=", ",",
+  "==", "!=", "<", "<=", ">", ">=", "||", "&&", "+", "-", "*", "/", "%",
+  "&", "|", "^", "as", "in", "++", "--",
+]);
 const AFTER_COMPOSITE = new Set([
   ".", "==", "!=", "<", "<=", ">", ">=", "||", "&&", "+", "-", "*", "/", "%",
   "&", "|", "^", "as", "in", ",", "]", ")", ":", "++", "--",
@@ -58,13 +63,18 @@ class ParseAbort extends Error {}
  * Parse one FC source file.
  * @param {string} source
  * @param {"fcg" | "fcc"} [kind]
- * @param {{ tolerant?: boolean }} [options]
+ * @param {{
+ *   tolerant?: boolean,
+ *   lexed?: { tokens: readonly import("../lex/tokens.mjs").Token[],
+ *             diagnostics: readonly import("../lex/tokens.mjs").LexDiagnostic[] }
+ * }} [options] Pass `lexed` to reuse an existing lexing of the same source
+ *   (the formatter does this to avoid lexing twice per pass).
  * @returns {{ tree: import("./ast.mjs").SyntaxNode | null, diagnostics: object[] }}
  */
 export function parseSource(source, kind = "fcg", options = {}) {
   if (typeof source !== "string") throw new TypeError("FC source must be a string");
   if (kind !== "fcg" && kind !== "fcc") throw new TypeError("kind must be fcg or fcc");
-  const parser = new Parser(source, kind, options?.tolerant === true);
+  const parser = new Parser(source, kind, options?.tolerant === true, options?.lexed);
   return parser.parse();
 }
 
@@ -79,13 +89,19 @@ export function parseTolerantSource(source, kind = "fcg") {
 }
 
 class Parser {
-  /** @param {string} source @param {"fcg" | "fcc"} kind @param {boolean} tolerant */
-  constructor(source, kind, tolerant) {
+  /**
+   * @param {string} source @param {"fcg" | "fcc"} kind @param {boolean} tolerant
+   * @param {{ tokens: readonly import("../lex/tokens.mjs").Token[],
+   *           diagnostics: readonly import("../lex/tokens.mjs").LexDiagnostic[] }} [lexed]
+   */
+  constructor(source, kind, tolerant, lexed) {
     this.source = source;
     this.kind = kind;
     this.tolerant = tolerant;
     this.sourceText = createSourceText(source);
-    const { stream, lexDiagnostics } = createTokenStream(source);
+    const { stream, lexDiagnostics } = lexed
+      ? { stream: new TokenStream(source, lexed.tokens), lexDiagnostics: lexed.diagnostics }
+      : createTokenStream(source);
     this.stream = stream;
     /** @type {object[]} */
     this.lexDiagnostics = lexDiagnostics;
@@ -413,7 +429,7 @@ class Parser {
     }
     if (this.at("=")) {
       this.take();
-      children.push(this.readExpression({}));
+      children.push(this.readExpression({ callUsage: "value" }));
     }
     return createNode(kind, start, this.previous()?.end ?? name.end, children);
   }
@@ -466,7 +482,7 @@ class Parser {
         const children = [...memberDecorators];
         if (this.at("=")) {
           this.take();
-          children.push(this.readExpression({}));
+          children.push(this.readExpression({ callUsage: "value" }));
         }
         members.push(createNode(N.EnumMember, memberStart, this.previous()?.end ?? memberStart, children));
         if (this.at(",")) this.take();
@@ -636,7 +652,7 @@ class Parser {
     if (!token) this.fail(C.ExpectedBasicLiteralDefault, "Expected a literal default value.");
     if (VECTOR_HEADS.has(token.text) && this.peek(1)?.text === "{") {
       const head = this.take();
-      const group = this.parseDelimitedGroup(N.Collection);
+      const group = this.parseDelimitedGroup(N.Collection, "collection");
       return createNode(N.Expression, head.start, group.end, [group]);
     }
     if ((token.text === "-" || token.text === "+") && /_LIT$/.test(this.peek(1)?.kind ?? "")) {
@@ -755,7 +771,7 @@ class Parser {
       this.fail(C.UnexpectedStatementStart, "Unexpected literal at the start of a statement.", head);
     }
     const startIndex = this.stream.index;
-    const expr = this.readExpression({});
+    const expr = this.readExpression({ callUsage: this.statementCallUsage() });
     return this.classifyExpressionStatement(expr, startIndex, this.stream.index);
   }
 
@@ -764,7 +780,7 @@ class Parser {
     const next = this.current();
     const children = [];
     if (next && next.line === head.line && next.text !== "}" && next.text !== ";") {
-      children.push(this.readExpression({}));
+      children.push(this.readExpression({ callUsage: "value" }));
     }
     return createNode(N.ReturnStatement, head.start, this.previous()?.end ?? head.end, children);
   }
@@ -775,12 +791,12 @@ class Parser {
     const children = [];
     if (this.at("=")) {
       this.take();
-      children.push(this.readExpression({}));
+      children.push(this.readExpression({ callUsage: "value" }));
     } else if (this.startsType(this.current())) {
       children.push(this.parseDomainType());
       if (this.at("=")) {
         this.take();
-        children.push(this.readExpression({}));
+        children.push(this.readExpression({ callUsage: "value" }));
       }
     }
     return createNode(N.LocalVariable, head.start, this.previous()?.end ?? head.end, children);
@@ -801,7 +817,7 @@ class Parser {
   parseIf() {
     const head = this.take();
     const conditionStart = this.stream.index;
-    const condition = this.readExpression({ stopAtBrace: true });
+    const condition = this.readExpression({ stopAtBrace: true, callUsage: "value" });
     this.validateNoAssignmentInCondition(conditionStart, this.stream.index);
     const block = this.parseBlock(N.CodeBlock);
     const children = [condition, block];
@@ -821,7 +837,7 @@ class Parser {
   parseWhile() {
     const head = this.take();
     const conditionStart = this.stream.index;
-    const condition = this.readExpression({ stopAtBrace: true });
+    const condition = this.readExpression({ stopAtBrace: true, callUsage: "value" });
     this.validateNoAssignmentInCondition(conditionStart, this.stream.index);
     const block = this.parseBlock(N.CodeBlock);
     return createNode(N.WhileStatement, head.start, block.end, [condition, block]);
@@ -829,14 +845,14 @@ class Parser {
 
   parseFor() {
     const head = this.take();
-    const header = this.readExpression({ stopAtBrace: true, allowComma: true });
+    const header = this.readExpression({ stopAtBrace: true, allowComma: true, callUsage: "value" });
     const block = this.parseBlock(N.CodeBlock);
     return createNode(N.ForStatement, head.start, block.end, [header, block]);
   }
 
   parseSwitch() {
     const head = this.take();
-    const subject = this.readExpression({ stopAtBrace: true });
+    const subject = this.readExpression({ stopAtBrace: true, callUsage: "value" });
     if (!this.at("{")) this.fail(C.ExpectedSwitchBlock, "Expected '{' after the switch subject.");
     const open = this.take();
     const clauses = [];
@@ -860,7 +876,7 @@ class Parser {
       if (this.at(":") || this.at("}") || this.done()) {
         this.fail(C.ExpectedCaseExpression, "Expected a case expression before ':'.");
       }
-      children.push(this.readExpression({ stopAtColon: true }));
+      children.push(this.readExpression({ stopAtColon: true, callUsage: "value" }));
     }
     if (!this.at(":")) this.fail(C.ExpectedSwitchColon, "Expected ':' after the switch clause.");
     this.take();
@@ -906,14 +922,37 @@ class Parser {
   // ---- expressions (GRAMMAR §8, §10) -------------------------------------
 
   /**
+   * Decide bare-vs-value call usage for a statement by scanning ahead for
+   * a top-level assignment operator (the trailing-comma contract, §12.5).
+   * @returns {"bare" | "value"}
+   */
+  statementCallUsage() {
+    let depth = 0;
+    let previous = null;
+    for (let i = this.stream.index; i < this.stream.tokens.length; i += 1) {
+      const token = this.stream.tokens[i];
+      if (depth === 0 && ASSIGN_OPS.has(token.text)) return "value";
+      if (depth === 0 && (token.text === "}" || token.text === ";")) break;
+      if (previous && depth === 0 &&
+          this.stream.hasLineBreakBetween(previous.end, token.start) && !this.isContinuation(previous)) {
+        break;
+      }
+      if (token.text === "(" || token.text === "[" || token.text === "{") depth += 1;
+      else if (token.text === ")" || token.text === "]" || token.text === "}") depth = Math.max(0, depth - 1);
+      previous = token;
+    }
+    return "bare";
+  }
+
+  /**
    * Scan an expression token sequence, building nested group/function
    * children. Stops at line breaks (unless the previous token continues
    * the expression), at `}`/`;`, and at caller-specific stop tokens.
-   * @param {{ stopAtBrace?: boolean, stopAtColon?: boolean, allowComma?: boolean }} options
+   * @param {{ stopAtBrace?: boolean, stopAtColon?: boolean, allowComma?: boolean, callUsage?: "bare" | "value" }} options
    * @returns {import("./ast.mjs").SyntaxNode}
    */
   readExpression(options = {}) {
-    const { stopAtBrace = false, stopAtColon = false, allowComma = false } = options;
+    const { stopAtBrace = false, stopAtColon = false, allowComma = false, callUsage } = options;
     const startToken = this.current();
     if (!startToken) this.fail(C.ExpectedExpression, "Expected an expression.");
     const startIndex = this.stream.index;
@@ -921,6 +960,7 @@ class Parser {
     const children = [];
     let last = null;
     let angleDepth = 0;
+    let lastWasGenericClose = false;
 
     while (!this.done()) {
       const token = this.current();
@@ -934,14 +974,23 @@ class Parser {
       if (last && this.stream.hasLineBreakBetween(last.end, token.start) && !this.isContinuation(last)) {
         break;
       }
-      // A generic-close '>' at end of line does not continue into the next
-      // statement (`... as List<X>` then `for ...`): statement keywords
-      // always start a fresh statement after a line break.
-      if (last?.text === ">" && STATEMENT_KEYWORDS.has(token.text) &&
-          this.stream.hasLineBreakBetween(last.end, token.start)) {
+      // A generic-close '>' at end of line ends the expression like ')'
+      // does (`... as List<X>` then the next statement): only postfix or
+      // operator continuations may cross the break after it.
+      if (lastWasGenericClose && last &&
+          this.stream.hasLineBreakBetween(last.end, token.start) &&
+          token.text !== "." && token.text !== "(" && token.text !== "[" &&
+          !BINARY_OPS.has(token.text) && !ASSIGN_OPS.has(token.text)) {
         break;
       }
 
+      if (token.text === "<" && this.looksLikeTypeArguments(last)) {
+        children.push(this.parseDelimitedGroup(N.TypeArguments, "value"));
+        last = this.previous();
+        lastWasGenericClose = true;
+        continue;
+      }
+      lastWasGenericClose = false;
       if (this.isAnonymousFunctionStart()) {
         children.push(this.parseAnonymousFunction());
         last = this.previous();
@@ -953,7 +1002,10 @@ class Parser {
         }
         let kind = token.text === "(" ? N.Parenthesized : token.text === "[" ? N.Index : N.Collection;
         if (token.text === "{" && last?.text === "LocString") kind = N.LocalizedString;
-        const group = this.parseDelimitedGroup(kind);
+        let usage;
+        if (token.text === "{") usage = "collection";
+        else if (token.text === "(" && last && !isCallBarrier(last)) usage = callUsage ?? "value";
+        const group = this.parseDelimitedGroup(kind, usage);
         if (token.text === "(" && last && !isCallBarrier(last)) group.kind = N.Call;
         children.push(group);
         last = this.previous();
@@ -974,6 +1026,44 @@ class Parser {
     }
     this.validateExpressionRange(startIndex, this.stream.index);
     return createNode(N.Expression, start, endToken.end, children);
+  }
+
+  /**
+   * Whether the `<` at the cursor opens type arguments for `head` rather
+   * than a comparison. Scans to the matching `>`: only names, commas and
+   * nested angles may appear inside, and the token after the close must
+   * be able to follow a generic (`Map<int>{...}`, `target<C> == nil`,
+   * `as List<X>` at line end) — a bare operand cannot.
+   * @param {import("../lex/tokens.mjs").Token | null} head
+   */
+  looksLikeTypeArguments(head) {
+    // Heads: plain identifiers, type keywords, thisEntity/globalEntity
+    // primaries, and a nested generic close (`List<List<int>>` outer scan).
+    const headOk = head && (head.text === ">" || head.text === "thisEntity" ||
+      head.text === "globalEntity" || TYPE_KINDS.has(head.kind));
+    if (!headOk) return false;
+    const tokens = this.stream.tokens;
+    let depth = 0;
+    let sawName = false;
+    for (let i = this.stream.index + 1; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token.text === "<") { depth += 1; continue; }
+      if (token.text === ">") {
+        if (depth === 0) {
+          if (!sawName) return false;
+          const after = tokens[i + 1];
+          if (!after) return true;
+          return AFTER_TYPE_ARGUMENTS.has(after.text) ||
+            this.stream.hasLineBreakBetween(token.end, after.start);
+        }
+        depth -= 1;
+        continue;
+      }
+      if (token.text === ",") continue;
+      if (TYPE_KINDS.has(token.kind)) { sawName = true; continue; }
+      return false;
+    }
+    return false;
   }
 
   /**
@@ -1054,14 +1144,14 @@ class Parser {
   }
 
   validateExpressionRange(startIndex, endIndex) {
-    const tokens = this.stream.tokens.slice(startIndex, endIndex);
-    if (tokens.length === 0) return;
-    const first = tokens[0];
+    const all = this.stream.tokens;
+    if (endIndex <= startIndex) return;
+    const first = all[startIndex];
     if (BINARY_OPS.has(first.text) && !PREFIX_OPS.has(first.text) ||
         ASSIGN_OPS.has(first.text) || first.text === "." || first.text === ",") {
       this.fail(C.InvalidOperatorSequence, `Expected an operand before '${first.text}'.`, first);
     }
-    const last = tokens.at(-1);
+    const last = all[endIndex - 1];
     if (BINARY_OPS.has(last.text) || ASSIGN_OPS.has(last.text) || last.text === "." || last.text === ",") {
       // A trailing '>'/'<' usually closes/opens a generic (`thisEntity<Entity>`,
       // `target<Collider>`); angle brackets are ambiguous with comparison
@@ -1070,9 +1160,9 @@ class Parser {
         this.fail(C.InvalidOperatorSequence, `Expression ends after '${last.text}'.`, last);
       }
     }
-    for (let i = 1; i < tokens.length; i += 1) {
-      const prev = tokens[i - 1];
-      const token = tokens[i];
+    for (let i = startIndex + 1; i < endIndex; i += 1) {
+      const prev = all[i - 1];
+      const token = all[i];
       if (prev.text === "++" || prev.text === "--") {
         this.fail(C.InvalidOperatorSequence, "A postfix update must end its statement.", token);
       }
@@ -1099,14 +1189,32 @@ class Parser {
 
   /**
    * Consume one balanced delimited group starting at the current token.
+   * Validates the trailing-comma contract (GRAMMAR §12.5, oracle-probed):
+   * multiline collections and multiline bare calls require a trailing
+   * comma; localized strings and pure grouping forbid one. Value calls
+   * are left to the layout contract, not parse rejection.
    * @param {string} kind Node kind for the group node.
+   * @param {"bare" | "value" | "collection"} [usage]
    */
-  parseDelimitedGroup(kind) {
+  parseDelimitedGroup(kind, usage) {
     const open = this.take();
-    const closeText = { "(": ")", "[": "]", "{": "}" }[open.text];
+    const closeText = { "(": ")", "[": "]", "{": "}", "<": ">" }[open.text];
     const children = [];
-    while (!this.done() && !this.at(closeText)) {
+    let angleDepth = 0;
+    while (!this.done()) {
       const token = this.current();
+      // Nested generics (`List<entity<T>>`) share the same delimiter pair:
+      // only the '>' that returns depth to zero closes this group.
+      if (open.text === "<") {
+        if (token.text === "<") angleDepth += 1;
+        else if (token.text === ">") {
+          if (angleDepth === 0) break;
+          angleDepth -= 1;
+        }
+        this.take();
+        continue;
+      }
+      if (token.text === closeText) break;
       if ((token.text === "}" && closeText !== "}") || (token.text === ")" && closeText !== ")") || (token.text === "]" && closeText !== "]")) {
         this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
       }
@@ -1116,13 +1224,32 @@ class Parser {
       }
       if (token.text === "(" || token.text === "[" || token.text === "{") {
         const childKind = token.text === "(" ? N.Parenthesized : token.text === "[" ? N.Index : N.Collection;
-        children.push(this.parseDelimitedGroup(childKind));
+        const childUsage = token.text === "{" ? "collection" : token.text === "(" ? "value" : undefined;
+        children.push(this.parseDelimitedGroup(childKind, childUsage));
         continue;
       }
       this.take();
     }
     if (this.done()) this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
     const close = this.take();
+    const beforeClose = this.stream.tokens[this.stream.index - 2] ?? null;
+    const hasTrailingComma = beforeClose?.text === ",";
+    const multiline = this.stream.hasLineBreakBetween(open.end, close.start);
+    if (open.text === "{") {
+      if (kind === N.LocalizedString) {
+        if (hasTrailingComma) {
+          this.fail(C.UnexpectedTrailingComma, "Localized string literals cannot end with a trailing comma.", beforeClose);
+        }
+      } else if (multiline && !hasTrailingComma) {
+        this.fail(C.ExpectedTrailingComma, "Multiline collection literals require a trailing comma.", close);
+      }
+    } else if (open.text === "(") {
+      if (usage === "bare" && multiline && !hasTrailingComma) {
+        this.fail(C.ExpectedTrailingComma, "Multiline bare calls require a trailing comma.", close);
+      } else if (usage === undefined && hasTrailingComma) {
+        this.fail(C.UnexpectedTrailingComma, "Parenthesized expressions cannot end with a trailing comma.", beforeClose);
+      }
+    }
     return createNode(kind, open.start, close.end, children);
   }
 }

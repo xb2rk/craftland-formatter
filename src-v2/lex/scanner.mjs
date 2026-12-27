@@ -11,6 +11,7 @@
  * (oracle rejects it), so it falls through to unexpected-character.
  */
 
+import { BACKTICK, CR, DOUBLE_QUOTE, LF, SINGLE_QUOTE, UTF8_BOM, isLineBreakChar } from "../core/chars.mjs";
 import { KEYWORDS, PUNCTUATION } from "./lexicon.generated.mjs";
 import { isAsciiHexDigit, scanColorHexEnd, scanNumber, scanQuotedEnd } from "./literals.mjs";
 import { DIAGNOSTIC_CODES, SCANNER_KINDS, TOKEN_CHANNELS } from "./tokens.mjs";
@@ -70,11 +71,11 @@ export function lexSource(source) {
     const startColumn = column;
     for (let at = start; at < end; at += 1) {
       const ch = source[at];
-      if (ch === "\r") {
-        if (source[at + 1] === "\n" && at + 1 < end) at += 1;
+      if (ch === CR) {
+        if (source[at + 1] === LF && at + 1 < end) at += 1;
         line += 1;
         column = 0;
-      } else if (ch === "\n") {
+      } else if (ch === LF) {
         line += 1;
         column = 0;
       } else {
@@ -119,13 +120,13 @@ export function lexSource(source) {
   }
 
   function scanNewline() {
-    const crlf = source[offset] === "\r" && source[offset + 1] === "\n";
+    const crlf = source[offset] === CR && source[offset + 1] === LF;
     emit(SCANNER_KINDS.Newline, offset + (crlf ? 2 : 1), Trivia);
   }
 
   function scanLineComment() {
     let end = offset + 2;
-    while (end < source.length && source[end] !== "\r" && source[end] !== "\n") end += 1;
+    while (end < source.length && !isLineBreakChar(source[end])) end += 1;
     emit(SCANNER_KINDS.LineComment, end, Trivia);
   }
 
@@ -139,7 +140,7 @@ export function lexSource(source) {
   }
 
   function scanRawString() {
-    const close = source.indexOf("`", offset + 1);
+    const close = source.indexOf(BACKTICK, offset + 1);
     if (close < 0) {
       error(DIAGNOSTIC_CODES.UnterminatedRawString, "Unterminated raw string", source.length);
     } else {
@@ -154,7 +155,7 @@ export function lexSource(source) {
       error(DIAGNOSTIC_CODES.UnterminatedString, "Unterminated quoted literal", end);
       return;
     }
-    if (quote === "'") {
+    if (quote === SINGLE_QUOTE) {
       // Oracle RUNE_LIT is exactly one character or one escape sequence;
       // '' and 'ab' are lexer errors there (GRAMMAR §2.12).
       const content = source.slice(offset + 1, end - 1);
@@ -171,12 +172,22 @@ export function lexSource(source) {
 
   function scanWord() {
     let end = offset;
-    let ch = codePointCharAt(source, end);
-    end += ch.length;
+    // ASCII fast path: identifiers are overwhelmingly ASCII, and a
+    // per-char regex + codePointAt dominates lexing time otherwise.
+    // Non-ASCII falls through to the Unicode code-point scan (§2.7).
     while (end < source.length) {
-      ch = codePointCharAt(source, end);
-      if (ch === null || !IDENT_CONTINUE.test(ch)) break;
-      end += ch.length;
+      const code = source.charCodeAt(end);
+      if (code < 128) {
+        const isWordChar =
+          (code >= 65 && code <= 90) || (code >= 97 && code <= 122) ||
+          (code >= 48 && code <= 57) || code === 95;
+        if (!isWordChar) break;
+        end += 1;
+      } else {
+        const ch = codePointCharAt(source, end);
+        if (ch === null || !IDENT_CONTINUE.test(ch)) break;
+        end += ch.length;
+      }
     }
     const spelling = source.slice(offset, end);
     emit(KEYWORDS[spelling] ?? SCANNER_KINDS.Identifier, end, Syntax);
@@ -194,7 +205,7 @@ export function lexSource(source) {
   while (offset < source.length) {
     const char = source[offset];
 
-    if (char === "\uFEFF") {
+    if (char === UTF8_BOM) {
       error(DIAGNOSTIC_CODES.UnexpectedBom, "UTF-8 BOM is not accepted by the FC grammar", offset + 1);
       continue;
     }
@@ -202,7 +213,7 @@ export function lexSource(source) {
       scanInlineWhitespace();
       continue;
     }
-    if (char === "\r" || char === "\n") {
+    if (isLineBreakChar(char)) {
       scanNewline();
       continue;
     }
@@ -214,11 +225,11 @@ export function lexSource(source) {
       scanBlockComment();
       continue;
     }
-    if (char === "`") {
+    if (char === BACKTICK) {
       scanRawString();
       continue;
     }
-    if (char === '"' || char === "'") {
+    if (char === DOUBLE_QUOTE || char === SINGLE_QUOTE) {
       scanQuoted();
       continue;
     }

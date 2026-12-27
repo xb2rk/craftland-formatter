@@ -21,7 +21,7 @@ const purePackages = ["lex", "config", "syntax", "core"];
 
 /** Imports a pure package may make, by package segment under src-v2/. */
 const ALLOWED = {
-  lex: new Set(["lex"]),
+  lex: new Set(["lex", "core"]),
   config: new Set(["config"]),
   core: new Set(["core"]),
   syntax: new Set(["syntax", "lex", "core"]),
