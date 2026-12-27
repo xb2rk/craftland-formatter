@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { lexWithOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
+import { hasOracle } from "./oracle-helper.mjs";
+
+const ORACLE_AVAILABLE = hasOracle();
 
 const importLine = 'import "StdLibrary.fcc" as StdLibrary\n';
 const withStatement = (statement) =>
@@ -40,15 +43,18 @@ const cases = [
 ];
 
 test("grammar-approved and forbidden line breaks stay distinct", async (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   for (const [name, source, expected] of cases) {
-    await t.test(name, () => {
+    await t.test(name, (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
       const result = parseWithOracle(source, "fcg");
       assert.equal(result.accepted, expected, JSON.stringify(result.errors));
     });
   }
 });
 
-test("the lexer retains raw multiline literal bytes", () => {
+test("the lexer retains raw multiline literal bytes", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const literal = String.fromCharCode(96) + "first  \nsecond" + String.fromCharCode(96);
   const source = withStatement("var value = " + literal);
   const parsed = parseWithOracle(source, "fcg");

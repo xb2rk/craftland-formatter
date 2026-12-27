@@ -5,6 +5,9 @@ import test from "node:test";
 import { ConfigError } from "../src/config/registry.mjs";
 import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
+import { hasOracle } from "./oracle-helper.mjs";
+
+const ORACLE_AVAILABLE = hasOracle();
 
 const graph = body => 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n' + body + '\n  }\n}\n';
 
@@ -19,7 +22,8 @@ function check(source, expected, options = {}, kind = "fcg") {
   return result.output;
 }
 
-test("reported logging expression wraps concatenation before its small nested calls", () => {
+test("reported logging expression wraps concatenation before its small nested calls", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = graph('LogInfo(\n' +
     '"Client_EntityPool: " + reportKey + " available=" + ToString(List.Length(_AvailableByKey[reportKey])) + " active=" + ToString(GetActiveCount(reportKey)),\n)');
   check(source, graph([
@@ -34,7 +38,8 @@ test("reported logging expression wraps concatenation before its small nested ca
   ].join('\n')));
 });
 
-test("arithmetic precedence groups and fitting logical operands have independent layout", () => {
+test("arithmetic precedence groups and fitting logical operands have independent layout", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   check(graph('var total = alpha + beta * gamma + delta'),
     graph('    var total = alpha +\n      beta * gamma +\n      delta'), { printWidth: 28 });
   check(graph('var valid = left + right > 0 && second + third > 0'),
@@ -44,7 +49,8 @@ test("arithmetic precedence groups and fitting logical operands have independent
     graph('    var total = firstLongOperand +\n      +secondLongOperand -\n      -thirdLongOperand'), { printWidth: 40 });
 });
 
-test("binary continuations compose with compact spacing, tabs, parentheses and call policy", () => {
+test("binary continuations compose with compact spacing, tabs, parentheses and call policy", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = graph('Use(alpha + beta + gamma)');
   check(source, graph('    Use(alpha+beta+gamma)'),
     { printWidth: 10, spacing: { operators: "compact" }, wrap: { calls: "never" } });
@@ -60,7 +66,8 @@ test("binary continuations compose with compact spacing, tabs, parentheses and c
   }
 });
 
-test("commented collections keep row sections, comment gaps and footer gaps up to the cap", () => {
+test("commented collections keep row sections, comment gaps and footer gaps up to the cap", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = graph('var values=Map<int,int>{1:2, // first\n\n\n\n' +
     '// next\n\n\n123:4,\n\n// footer\n\n}');
   for (const cap of [0, 1, 2]) {
@@ -75,7 +82,8 @@ test("commented collections keep row sections, comment gaps and footer gaps up t
   }
 });
 
-test("nested commented collections retain their own sections with CRLF and forced flat policy", () => {
+test("nested commented collections retain their own sections with CRLF and forced flat policy", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = graph('var values=List<List<int>>{\n\n// group\nList<int>{\n1,\n\n// next\n2,\n},\n}');
   const expected = graph('    var values = List<List<int>>{\n\n      // group\n' +
     '      List<int>{\n        1,\n\n        // next\n        2,\n      },\n    }');
@@ -85,7 +93,8 @@ test("nested commented collections retain their own sections with CRLF and force
     graph('    var values = List<int>{\n      // footer only\n\n    }'));
 });
 
-test("feature flags and pooling sources retain the reported layout contracts", () => {
+test("feature flags and pooling sources retain the reported layout contracts", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const flags = readFileSync(new URL('./fixtures/telemetry_flags.fcg', import.meta.url), 'utf8');
   const output = check(flags);
   assert.match(output, /KillSwitchChestSystem\s*: true,\r?\n\r?\n\s*\/\/ The existing KillSwitch/);
@@ -98,7 +107,8 @@ test("feature flags and pooling sources retain the reported layout contracts", (
   }
 });
 
-test("default parameter policy retains single-line signatures even past printWidth", () => {
+test("default parameter policy retains single-line signatures even past printWidth", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n' +
     'func Process( firstVeryLongParameter int , secondVeryLongParameter List< int > ) {}\n}';
   const expected = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n' +
@@ -106,7 +116,8 @@ test("default parameter policy retains single-line signatures even past printWid
   check(source, expected, { printWidth: 20 });
 });
 
-test("preserve keeps partial parameter breaks in functions and event listeners", () => {
+test("preserve keeps partial parameter breaks in functions and event listeners", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n' +
     'func Process( first int,\nsecond List< int >, third bool) {}\n' +
     'event OnReady(first int,\nsecond int) {}\n}';
@@ -118,7 +129,8 @@ test("preserve keeps partial parameter breaks in functions and event listeners",
     { indent: { style: 'tab' }, printWidth: 15 });
 });
 
-test("event declarations and function types preserve parameter breaks independently of EOL", () => {
+test("event declarations and function types preserve parameter breaks independently of EOL", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'event Changed(first int,\nsecond int)\n' +
     'define Callback:func(\nfirst int, second List<int>,\nout var third int) bool\n';
   const expected = 'event Changed(first int,\n  second int)\n' +
@@ -127,7 +139,8 @@ test("event declarations and function types preserve parameter breaks independen
   check(source, expected.replaceAll('\n', '\r\n'), { endOfLine: 'crlf' }, 'fcc');
 });
 
-test("nested and anonymous function signatures do not accumulate flat-parent indentation", () => {
+test("nested and anonymous function signatures do not accumulate flat-parent indentation", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n' +
     'func Apply(callback func(\nvalue int) int) {}\nfunc Run() {\n' +
     'var callback func(value int) int = func(\nvalue int) int {return value}\n}\n}';
@@ -137,7 +150,8 @@ test("nested and anonymous function signatures do not accumulate flat-parent ind
   check(source, expected);
 });
 
-test("parameter auto/always/never remain available and preserve is limited to parameters", () => {
+test("parameter auto/always/never remain available and preserve is limited to parameters", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'event Changed(\nfirst int, second int)\n';
   check(source, 'event Changed(first int, second int)\n', { wrap: { parameters: 'auto' } }, 'fcc');
   check(source, 'event Changed(first int, second int)\n', { printWidth: 5, wrap: { parameters: 'never' } }, 'fcc');
@@ -150,7 +164,8 @@ test("parameter auto/always/never remain available and preserve is limited to pa
   }
 });
 
-test("parameter blank-line caps and protected commented signatures keep their boundaries", () => {
+test("parameter blank-line caps and protected commented signatures keep their boundaries", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   check('event Changed(\n\n\nfirst int,\n\n\nsecond int)\n',
     'event Changed(\n\n  first int,\n\n  second int)\n', { blankLines: { maxConsecutive: 1 } }, 'fcc');
   check('event Changed(\n\nfirst int,\n\nsecond int)\n',
@@ -159,7 +174,8 @@ test("parameter blank-line caps and protected commented signatures keep their bo
   check(source, source, { printWidth: 5 }, 'fcc');
 });
 
-test("call wrapping preserves single-line calls by default and reflows when wrap.calls is auto", () => {
+test("call wrapping preserves single-line calls by default and reflows when wrap.calls is auto", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const singleLineCall = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n    _EventContent = UIUtils.GetHUDWidget(thisEntity<Player>, _ActivitiesHUD, Res.Activities[EResKeyActivities.Event]) as entity<UIWidget>\n  }\n}\n';
   const formattedDefault = formatSource(singleLineCall, 'fcg');
   assert.equal(formattedDefault.diagnostics.length, 0);
@@ -170,7 +186,8 @@ test("call wrapping preserves single-line calls by default and reflows when wrap
   assert.ok(formattedAuto.output.includes('UIUtils.GetHUDWidget(\n      thisEntity<Player>,\n      _ActivitiesHUD,\n      Res.Activities[EResKeyActivities.Event]) as entity<UIWidget>'));
 });
 
-test("multiline collections stay multiline by default and do not collapse into single line", () => {
+test("multiline collections stay multiline by default and do not collapse into single line", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const multilineMap = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n    STATECHAT Map<int, string> = {\n      1: "default",\n      2: "intro",\n      3: "tip",\n      4: "wish",\n      5: "wishFail",\n      6: "wishSuccess",\n    }\n  }\n}\n';
   const formatted = formatSource(multilineMap, 'fcg');
   assert.equal(formatted.diagnostics.length, 0);

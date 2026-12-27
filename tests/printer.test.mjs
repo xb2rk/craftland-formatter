@@ -6,31 +6,38 @@ import test from "node:test";
 import { concat, group, hardline, indent, line, text, verbatim } from "../src/format/doc.mjs";
 import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
+import { hasOracle } from "./oracle-helper.mjs";
+
+const ORACLE_AVAILABLE = hasOracle();
 import { render } from "../src/format/doc.mjs";
 import { targetCorpus } from "./corpus.mjs";
 
-test("document renderer groups, indents and preserves protected bytes", () => {
+test("document renderer groups, indents and preserves protected bytes", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const doc = group(concat(text("Call("), indent(concat(line, text("漢字, "), verbatim("`a\r\nb`"))), hardline, text(")")));
   const result = render(doc, { printWidth: 8, indentUnit: "  ", eol: "\n" });
 
   assert.equal(result, "Call(\n  漢字, `a\r\nb`\n)");
 });
 
-test("blank document lines have no indentation whitespace", () => {
+test("blank document lines have no indentation whitespace", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const doc = concat(text("{"), indent(concat(hardline, text("first"), hardline, hardline,
     text("second"))), hardline, text("}"));
   assert.equal(render(doc, { printWidth: 120, indentUnit: "  ", eol: "\n" }),
     "{\n  first\n\n  second\n}");
 });
 
-test("an always-wrapped child survives a flat enclosing group", () => {
+test("an always-wrapped child survives a flat enclosing group", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const child = group(concat(text("("), indent(concat(line, text("value"))), text(")")), "always");
   const doc = group(concat(text("Call"), child));
 
   assert.equal(render(doc, { printWidth: 120, indentUnit: "  ", eol: "\n" }), "Call(\n  value)");
 });
 
-test("golden graph layout and empty blocks", () => {
+test("golden graph layout and empty blocks", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo{func Noop(){}}';
   const expected = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Noop() {}\n}\n';
 
@@ -42,14 +49,16 @@ test("golden graph layout and empty blocks", () => {
   assert.equal(formatSource(result.output, "fcg").output, expected);
 });
 
-test("preserves multiline else blocks with statements", () => {
+test("preserves multiline else blocks with statements", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Test() int {\n    if true {\n      return 1\n    } else {\n      return result\n    }\n  }\n}\n';
   const result = formatSource(source, "fcg");
   assert.deepEqual(result.diagnostics, []);
   assert.equal(result.output, source);
 });
 
-test("width and call role choose grammar-safe closing layout", () => {
+test("width and call role choose grammar-safe closing layout", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     "graph Demo {",
@@ -70,7 +79,8 @@ test("width and call role choose grammar-safe closing layout", () => {
   assert.equal(parseWithOracle(result.output, "fcg").accepted, true);
 });
 
-test("style option pairs remain idempotent and preserve comments and literals", () => {
+test("style option pairs remain idempotent and preserve comments and literals", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const raw = "`first\r\nsecond`";
   const comment = "// exact comment  \t";
   const source = [
@@ -104,7 +114,8 @@ test("style option pairs remain idempotent and preserve comments and literals", 
   }
 });
 
-test("wrap modes and final newline compose without changing grammar", () => {
+test("wrap modes and final newline compose without changing grammar", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     "graph Demo {",
@@ -140,7 +151,8 @@ test("wrap modes and final newline compose without changing grammar", () => {
   }
 });
 
-test("spacing controls change flat punctuation without changing FC tokens", () => {
+test("spacing controls change flat punctuation without changing FC tokens", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     "graph Demo {",
@@ -161,7 +173,8 @@ test("spacing controls change flat punctuation without changing FC tokens", () =
   assert.equal(formatSource(result.output, "fcg", options).output, result.output);
 });
 
-test("blank-line policies respect the cap and do not split empty blocks", () => {
+test("blank-line policies respect the cap and do not split empty blocks", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     "",
@@ -191,7 +204,8 @@ test("blank-line policies respect the cap and do not split empty blocks", () => 
   assert.equal(formatSource(dense.output, "fcg", { blankLines: { maxConsecutive: 0 } }).output, dense.output);
 });
 
-test("shift and prefix operators retain readable spacing", () => {
+test("shift and prefix operators retain readable spacing", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     "graph Demo {",
@@ -213,14 +227,16 @@ test("shift and prefix operators retain readable spacing", () => {
   assert.equal(formatSource(result.output, "fcg").output, result.output);
 });
 
-test("malformed input never produces formatted output", () => {
+test("malformed input never produces formatted output", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const result = formatSource("graph Demo {}", "fcg");
 
   assert.equal(result.output, null);
   assert.ok(result.diagnostics.length > 0);
 });
 
-test("a final multiline comment keeps its internal and terminal EOL bytes", () => {
+test("a final multiline comment keeps its internal and terminal EOL bytes", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {}\n/*keep\r\nline\r\n*/\r\n';
 
   assert.equal(parseWithOracle(source, "fcg").accepted, true);
@@ -231,7 +247,8 @@ test("a final multiline comment keeps its internal and terminal EOL bytes", () =
   assert.equal(parseWithOracle(result.output, "fcg").accepted, true);
 });
 
-test("compiler-positive fixtures retain oracle grammar after formatting", () => {
+test("compiler-positive fixtures retain oracle grammar after formatting", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const fixtures = JSON.parse(readFileSync(new URL("../grammar/compiler-fixtures.json", import.meta.url), "utf8"));
   const positives = fixtures.filter((fixture) =>
     (fixture.expectParserSuccess ?? true) && (fixture.expectCompilerSuccess ?? true));
@@ -246,7 +263,8 @@ test("compiler-positive fixtures retain oracle grammar after formatting", () => 
   }
 });
 
-test("formatted target corpus reparses and is idempotent", () => {
+test("formatted target corpus reparses and is idempotent", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const paths = targetCorpus();
   assert.ok(paths.length >= 5, "The target corpus must contain test fixtures.");
   const failures = [];

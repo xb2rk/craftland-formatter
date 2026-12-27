@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { lexWithOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
+import { hasOracle } from "./oracle-helper.mjs";
+
+const ORACLE_AVAILABLE = hasOracle();
 
 const base = [
   'import "StdLibrary.fcc" as StdLibrary // import note  ',
@@ -18,7 +21,8 @@ const base = [
   "",
 ].join("\r\n");
 
-test("CRLF comments and raw strings retain exact token spans", () => {
+test("CRLF comments and raw strings retain exact token spans", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const parsed = parseWithOracle(base, "fcg");
   assert.equal(parsed.accepted, true, JSON.stringify(parsed.errors));
   const lexed = lexWithOracle(base);
@@ -41,14 +45,16 @@ test("CRLF comments and raw strings retain exact token spans", () => {
     token.text === "\r\n"));
 });
 
-test("a UTF-8 BOM is rejected by the pinned grammar", () => {
+test("a UTF-8 BOM is rejected by the pinned grammar", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = "\uFEFF" + base;
   const parsed = parseWithOracle(source, "fcg");
   assert.equal(parsed.accepted, false);
   assert.ok(parsed.errors.some((error) => error.phase === "lexer"));
 });
 
-test("duplicate imports and aliases are syntactically accepted", () => {
+test("duplicate imports and aliases are syntactically accepted", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const source = [
     'import "StdLibrary.fcc" as StdLibrary',
     'import "StdLibrary.fcc" as Other',

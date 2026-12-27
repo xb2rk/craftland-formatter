@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { formatSource } from "../src/format/format.mjs";
 import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
+import { hasOracle } from "./oracle-helper.mjs";
+
+const ORACLE_AVAILABLE = hasOracle();
 import { parseSource } from "../src/syntax/parser.mjs";
 
 function formatBody(body, options = {}) {
@@ -14,7 +17,8 @@ function formatBody(body, options = {}) {
   return result.output;
 }
 
-test("postfix updates stay attached and retain the next statement boundary", () => {
+test("postfix updates stay attached and retain the next statement boundary", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const body = [
     "abcd ++", "abcd --", "values[0] ++", "obj.value --",
     "abcd ++ // keep++", "abcd ++", "if true {return}",
@@ -29,7 +33,8 @@ test("postfix updates stay attached and retain the next statement boundary", () 
   }
 });
 
-test("legacy unary spacing contracts cover returns, calls, maps and binary signs", () => {
+test("legacy unary spacing contracts cover returns, calls, maps and binary signs", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const body = [
     "var absVal int=-value", "var positive int=+value", "var inverted int=~value",
     "var negated int=-(a+b)", "var delta int=a - -b", "var sum int=a + +b",
@@ -48,7 +53,8 @@ test("legacy unary spacing contracts cover returns, calls, maps and binary signs
   }
 });
 
-test("unary operands bind after compound assignments and comparisons without merging tokens", () => {
+test("unary operands bind after compound assignments and comparisons without merging tokens", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const cases = [
     ...["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].map((operator) =>
       ["a" + operator + "- b", "a " + operator + " -b"]),
@@ -66,7 +72,8 @@ test("unary operands bind after compound assignments and comparisons without mer
   }
 });
 
-test("operators before parenthesized operands use their normal separator", () => {
+test("operators before parenthesized operands use their normal separator", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   for (const operator of ["+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]) {
     const expected = "a " + operator + " (b)";
     assert.ok(formatBody("a" + operator + "(b)").includes(expected), expected);
@@ -78,7 +85,8 @@ test("operators before parenthesized operands use their normal separator", () =>
   assert.ok(formatBody("var c = (a)", { spacing: { assignment: "compact" } }).includes("var c=(a)"));
 });
 
-test("malformed operators are rejected before any formatted output is returned", () => {
+test("malformed operators are rejected before any formatted output is returned", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const invalid = [
     "a + +", "a - -", "a + = b", "a - = b", "a = = b", "a ! = b",
     "a & & b", "a | | b", "++a", "--a", "a+++b", "a++ + b", "a +=", "a.",
@@ -98,7 +106,8 @@ test("malformed operators are rejected before any formatted output is returned",
   }
 });
 
-test("legal repeated prefixes, separated shifts and control headers remain accepted", () => {
+test("legal repeated prefixes, separated shifts and control headers remain accepted", (t) => {
+  if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const body = [
     "var c = a + +b", "var d = a - -b", "var e = ! !a", "var f = ~ ~a",
     "var shift = a < < b", "var otherShift = a > > b", "for i = 0, 2, 1 {}",
