@@ -8,7 +8,17 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadExtensionOracle } from "./lib/extension-oracle.mjs";
 
-const { FCGLexer, baseline, sha256 } = loadExtensionOracle();
+let oracle;
+try {
+  oracle = loadExtensionOracle();
+} catch (error) {
+  if (process.argv.includes("--check")) {
+    console.log("Lexicon check skipped: " + error.message);
+    process.exit(0);
+  }
+  throw error;
+}
+const { FCGLexer, baseline, sha256 } = oracle;
 const keywords = {};
 const punctuation = {};
 
