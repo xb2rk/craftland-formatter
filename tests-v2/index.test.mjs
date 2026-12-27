@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { WorkspaceIndex } from "../src-v2/symbols/index.mjs";
@@ -143,6 +146,55 @@ test("incremental updates: setFile replaces, removeFile drops", () => {
   index.removeFile(MATHLIB_PATH);
   assert.equal(searchWorkspaceSymbols(index, "GetQuadruple").length, 0);
   assert.deepEqual(getMemberCompletions(index, MAIN_PATH, "MathLib", ""), []);
+});
+
+function collectFcFiles(root) {
+  const files = [];
+  if (!root || !existsSync(root)) return files;
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) files.push(...collectFcFiles(path));
+    else if (entry.isFile() && [".fcg", ".fcc"].includes(extname(entry.name).toLowerCase())) files.push(path);
+  }
+  return files.sort();
+}
+
+test("corpus gate: indexes the configured corpus and answers queries", (t) => {
+  const packageRoot = fileURLToPath(new URL("..", import.meta.url));
+  const candidates = [
+    process.env.FC_FORMAT_CORPUS_DIR,
+    process.env.FC_CORPUS_DIR,
+    join(packageRoot, "..", "..", "Assets", "Scripts"),
+  ].filter(Boolean).map((p) => resolve(p));
+  const files = [...new Set(candidates.flatMap(collectFcFiles))];
+  if (files.length < 100) {
+    t.skip("No FC corpus configured (set FC_FORMAT_CORPUS_DIR)");
+    return;
+  }
+
+  const existing = new Set(files);
+  const index = new WorkspaceIndex({
+    exists: (p) => existing.has(p),
+    isDirectory: () => false,
+  });
+  const started = performance.now();
+  for (const path of files) index.setFile(path, readFileSync(path, "utf8"));
+  const buildMs = performance.now() - started;
+
+  assert.equal(index.paths().length, files.length);
+  const hits = searchWorkspaceSymbols(index, "Graph", { maxResults: 5 });
+  assert.ok(hits.length > 0, "expected workspace hits on the real corpus");
+  for (const hit of hits) {
+    assert.ok(existing.has(hit.filePath), hit.filePath);
+    assert.ok(hit.range && Number.isInteger(hit.range.start));
+  }
+  // Snapshot import edges resolve for at least one real file with imports.
+  const withImports = files.find((p) => index.getEntry(p)?.imports.length > 0);
+  assert.ok(withImports);
+  const entry = index.getEntry(withImports);
+  const resolvedCount = entry.imports.filter((imp) => index.resolveImport(withImports, imp)).length;
+  assert.ok(resolvedCount > 0, "expected at least one resolved import in corpus");
+  console.log("corpus index: " + files.length + " files in " + buildMs.toFixed(0) + "ms");
 });
 
 test("broken in-progress code still answers completions via tolerant parse", () => {

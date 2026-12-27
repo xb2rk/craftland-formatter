@@ -223,9 +223,18 @@ Extension vẫn là host adapter mỏng như Phase 3.
 
 Acceptance:
 
-- [ ] Symbols tests port sang AST/resolve mới xanh, gồm switch + default-param.
-- [ ] Workspace symbol ranking (exact > prefix > substring) và giới hạn kết quả có test khoá.
-- [ ] Persisted index sống sót qua restart (test warmup từ cache), invalidates đúng khi file đổi.
+- [x] Symbols tests port sang AST/resolve mới xanh, gồm switch + default-param
+      (parser đã hỗ trợ ở Phase 5; query tests dùng tolerant parse) — commits
+      `83986ba` (extractor), `b36132f` (index+queries). Extractor đúng shape v1
+      (differential test), dotted event names giữ nguyên cả chuỗi (cải tiến so v1).
+- [x] Workspace symbol ranking (exact > prefix > substring) và giới hạn kết quả có test khoá
+      (điểm v1: exact 1000/prefix 500/case 250/substring 100 + bonus kind + length norm;
+      `AbortSignal` huỷ giữa chừng trả []).
+- [x] Persisted index sống sót qua restart (serialize/restore roundtrip giữ nguyên kết quả
+      query, đổi nội dung thì rebuild đúng file, file mất thì drop, cache hỏng load null) — `d7b3510`.
+- [x] Graphify port trọn (extractor thuần trên index + Tarjan SCC + blast radius, suppression
+      stdlib/private/lifecycle) và corpus gate: index 324 file trong ~1.3s — `d5f446c`.
+      Full suite `npm run test:v2` (kèm corpus) = 100 pass / 0 fail.
 
 ## Phase 8 — P5 Lint trên API mới + P6 Cutover
 
