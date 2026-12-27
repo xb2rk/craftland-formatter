@@ -124,37 +124,52 @@ export function columns(value, start = 0, tabWidth = 4) {
 }
 
 /**
- * Flat-mode width of a Doc without rendering it (alignment measurement).
- * Mirrors the renderer's fit computation: hardline/multiline-verbatim
- * make the width infinite so alignment never applies across breaks.
+ * Flat-mode width of a Doc without rendering it (alignment/fit measurement).
+ * When `cache` (WeakMap) is provided, computed widths are memoized per Doc
+ * object — avoids recomputing widths for shared subtrees during print+render.
  * @param {Doc} doc
+ * @param {WeakMap<object, number>} [cache]
  * @returns {number}
  */
-export function flatWidthOf(doc) {
+export function flatWidthOf(doc, cache) {
+  if (cache) {
+    const cached = cache.get(doc);
+    if (cached !== undefined) return cached;
+  }
+  let width;
   switch (doc.type) {
     case "text":
-      return columns(doc.value);
+      width = columns(doc.value);
+      break;
     case "verbatim":
-      return hasLineBreakInRange(doc.value, 0, doc.value.length) ? Infinity : columns(doc.value);
+      width = hasLineBreakInRange(doc.value, 0, doc.value.length) ? Infinity : columns(doc.value);
+      break;
     case "line":
-      return 1;
+      width = 1;
+      break;
     case "softline":
-      return 0;
+      width = 0;
+      break;
     case "hardline":
-      return Infinity;
+      width = Infinity;
+      break;
     case "concat": {
-      let width = 0;
-      for (const part of doc.parts) width += flatWidthOf(part);
-      return width;
+      width = 0;
+      for (const part of doc.parts) width += flatWidthOf(part, cache);
+      break;
     }
     case "group":
     case "indent":
-      return flatWidthOf(doc.contents);
+      width = flatWidthOf(doc.contents, cache);
+      break;
     case "ifBreak":
-      return flatWidthOf(doc.flat);
+      width = flatWidthOf(doc.flat, cache);
+      break;
     default:
       throw new TypeError("Unknown document node: " + doc.type);
   }
+  if (cache) cache.set(doc, width);
+  return width;
 }
 
 /**
@@ -186,44 +201,7 @@ export function render(root, options) {
   };
 
   /** @param {Doc} doc @returns {number} */
-  function flatWidth(doc) {
-    const cached = widthCache.get(doc);
-    if (cached !== undefined) return cached;
-    let width;
-    switch (doc.type) {
-      case "text":
-        width = columns(doc.value);
-        break;
-      case "verbatim":
-        width = hasLineBreakInRange(doc.value, 0, doc.value.length) ? Infinity : columns(doc.value);
-        break;
-      case "line":
-        width = 1;
-        break;
-      case "softline":
-        width = 0;
-        break;
-      case "hardline":
-        width = Infinity;
-        break;
-      case "concat": {
-        width = 0;
-        for (const part of doc.parts) width += flatWidth(part);
-        break;
-      }
-      case "group":
-      case "indent":
-        width = flatWidth(doc.contents);
-        break;
-      case "ifBreak":
-        width = flatWidth(doc.flat);
-        break;
-      default:
-        throw new TypeError("Unknown document node: " + doc.type);
-    }
-    widthCache.set(doc, width);
-    return width;
-  }
+  const flatWidth = (doc) => flatWidthOf(doc, widthCache);
 
   /** @param {string} value */
   function write(value) {

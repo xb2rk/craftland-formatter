@@ -67,6 +67,11 @@ export class PrinterContext {
     this.partsCache = new WeakMap();
   }
 
+  /** @param {import("./doc.mjs").Doc} doc @returns {number} */
+  width(doc) {
+    return flatWidthOf(doc);
+  }
+
   /** @returns {import("../lex/tokens.mjs").Token[]} */
   get syntaxTokens() {
     if (!this._syntaxTokens) {
@@ -391,7 +396,7 @@ export class PrinterContext {
       const eqIndex = entryParts.findIndex((p) => p.type === "token" && p.text === "=");
       if (eqIndex <= 0) continue;
       const nameDoc = this.printSequence(entryParts.slice(0, eqIndex), entry.node.kind);
-      const width = flatWidthOf(nameDoc);
+      const width = this.width(nameDoc);
       if (!Number.isFinite(width)) return;
       rows.push({ entry, width, nameDoc, valueParts: entryParts.slice(eqIndex + 1) });
     }
@@ -424,14 +429,14 @@ export class PrinterContext {
       }
       if (nameIndex >= declParts.length) return;
       const nameDoc = this.printSequence([declParts[nameIndex]], entry.node.kind);
-      const nameWidth = flatWidthOf(nameDoc);
+      const nameWidth = this.width(nameDoc);
       if (!Number.isFinite(nameWidth)) return;
       const typeParts = declParts.slice(nameIndex + 1);
       let typeDoc = null;
       let typeWidth = 0;
       if (typeParts.length > 0) {
         typeDoc = this.printSequence(typeParts, entry.node.kind);
-        typeWidth = flatWidthOf(typeDoc);
+        typeWidth = this.width(typeDoc);
         if (!Number.isFinite(typeWidth)) return;
       }
       rows.push({
@@ -608,7 +613,7 @@ export class PrinterContext {
         p.type === "token" && (p.text === ":" || p.text === "="));
       if (sepIndex <= 0) return null;
       const keyDoc = group(this.printParts(itemParts.slice(0, sepIndex), kind), "never");
-      const width = flatWidthOf(keyDoc);
+      const width = this.width(keyDoc);
       return Number.isFinite(width)
         ? { sepIndex, sepText: itemParts[sepIndex].text, width, keyDoc }
         : null;

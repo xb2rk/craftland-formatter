@@ -1,119 +1,58 @@
-# FC Formatter v5 — Architecture & System Design
+# FC Formatter v2 — Architecture
 
-**FC Formatter v5** is a high-performance, deterministic, zero-dependency code formatter and language toolchain for the Craftland Code (FC) language (`.fcg`, `.fcc`).
+Deterministic, zero-dependency formatter/linter/symbol toolchain for Craftland FC (`.fcg`, `.fcc`). Source of truth is the code in `src/`; this doc is a short map (not a second spec).
 
----
+## Design invariants
 
-## 1. Core Philosophy & Design Invariants
+- **Zero runtime deps / no build step.** ESM (`.mjs`) on Node >= 20. Types via JSDoc + `jsconfig.json`.
+- **One runtime tree.** v1 was deleted at cutover; `src/` is the only runtime.
+- **Pure core, IO at the edge.** `lex/ syntax/ resolve/ format/ config/ symbols/ lint/ graphify/ core/` are pure (no fs/env/process). `service/` does IO; `extension/` is a thin VSCode host.
+- **Safety over convenience.** Formatter refuses to emit output when parse/pragma/self-check fails; never silently rewrites broken code.
+- **Idempotence + trivia preservation.** `format(format(x)) == format(x)`; comments/strings/spacing policy are preserved per config.
+- **One config source.** Option registry in `src/config/registry.mjs` generates schema/types/reference and VSCode settings.
 
-1. **Zero External Dependencies & Zero Build Step**:
-   - Written in 100% Native ECMAScript Modules (`.mjs`). Runs directly on Node.js 20+ without `npm install`, compilation steps (`tsc`), or transpilers (`tsx`, `babel`).
-   - Full static type safety is achieved through centralized JSDoc annotations and declaration files (`src/types/*.d.ts`) checked by IDE language services (`checkJs: true` in `jsconfig.json`).
-2. **Wadler-Leijen Document Tree Model**:
-   - The formatter never generates raw strings during AST traversal. It emits an immutable tree of layout instructions (`Doc`), decoupling syntax visitor traversal from line-wrapping width decisions.
-3. **Defense-in-Depth Safety Guarantee**:
-   - Formatting must never alter the semantics of valid game code. Every format operation undergoes a strict two-layer safety verification before any bytes are written to disk.
-4. **Idempotence & Lossless Trivia Preservation**:
-   - `format(format(code)) === format(code)`.
-   - All comments, JSDoc blocks, trailing inline comments, and multiline raw string literals are preserved down to the exact byte.
-
----
-
-## 2. End-to-End Pipeline & Data Flow
-
-```mermaid
-flowchart TD
-    Input["Input: CLI Path / Stdin / VS Code Buffer"] --> ConfigStep["Config Resolver (config.mjs)\n.fcfmt.json + .editorconfig + CLI Overrides"]
-    ConfigStep --> Lexer["Lossless Lexer (syntax/lexer.mjs)\nSticky Regex + Fast Punctuation Lookup"]
-    Lexer --> Parser["Structural CST Parser (syntax/parser.mjs)\nConcrete Syntax Tree with Role Tagging"]
-    Parser --> Printer["Syntax-Tree Printer (printer.mjs)\nDelegates to layout/logical-chain & collection-alignment"]
-    Printer --> DocTree["Wadler-Leijen Document IR (document.mjs)\ngroup, indent, line, softline, hardline, ifBreak"]
-    DocTree --> Renderer["Fitting Renderer (render.mjs)\nDisplay Columns Calculation & Width Fitting"]
-    Renderer --> SafetyGate{"Safety Verification Gate\n1. Token Sequence Identity Check\n2. AST Oracle Acceptance Re-parse"}
-    SafetyGate -- "Failed (Tokens merged/lost)" --> Abort["Suppress Output & Emit Actionable Diagnostics"]
-    SafetyGate -- "Passed (100% Identical Tokens)" --> Emitter["Output Emitter\n- CLI: Atomic File Replace (cli.mjs)\n- VS Code: Minimal / Range Edits (extension.cjs)"]
-```
-
----
-
-## 3. Subsystem Breakdown & Module Ownership
-
-| Subsystem | Module | Responsibility & Key Implementation |
-|---|---|---|
-| **Syntax & Lexical** | [`src/syntax/lexer.mjs`](../src/syntax/lexer.mjs) | Lossless lexical tokenization, trivia tracking, comment categorization, protected byte spans. Optimized with sticky regex (`NUMBER_STICKY = /.../y`) and `PUNCTUATION_BY_FIRST` map. |
-| | [`src/syntax/parser.mjs`](../src/syntax/parser.mjs) | Concrete Syntax Tree (CST) parser with role tagging, declaration headers, statement boundaries, virtual EOS (`NLSEMI`) handling, and syntax diagnostics. |
-| | [`src/syntax/types.mjs`](../src/syntax/types.mjs) | Type reader for generics (`List<T>`, `Map<K, V>`), component types, function pointers, and parameter declarations. |
-| | [`src/syntax/operators.mjs`](../src/syntax/operators.mjs) | Canonical tables of assignment, binary, prefix, shift, and postfix operators. |
-| **Layout & Formatting** | [`src/printer.mjs`](../src/printer.mjs) | Traverses CST nodes and converts them into Wadler-Leijen `Doc` trees. Drives comment attachment, line break policies, and safety validation. |
-| | [`src/layout/logical-chain.mjs`](../src/layout/logical-chain.mjs) | Isolated logic for operator precedence levels (`ARITHMETIC_PRECEDENCE`), condition group wrapping, and logical expression breaks (`&&`, `||`). |
-| | [`src/layout/collection-alignment.mjs`](../src/layout/collection-alignment.mjs) | Column alignment algorithm for Map colons (`:`) and Struct assignments (`=`) using actual display columns (`columns()`) and conditional `ifBreak` padding. |
-| **Document IR & Engine** | [`src/document.mjs`](../src/document.mjs) | Immutable Wadler-Leijen doc nodes: `text`, `line`, `softline`, `hardline`, `concat`, `group`, `indent`, `ifBreak`, `verbatim`. |
-| | [`src/render.mjs`](../src/render.mjs) | Column fitting renderer. Measures string visual width with ASCII fast-path and Unicode character column width calculation. |
-| **Performance & Diff** | [`src/cache.mjs`](../src/cache.mjs) | Persistent disk cache (`.fcfmtcache`) using atomic write. Combines SHA-1 content hash, file size, `mtimeMs`, version, and configuration leaves hash. |
-| | [`src/diff.mjs`](../src/diff.mjs) | Zero-dependency Myers line-level diffing algorithm with common prefix/suffix optimization (`computeLineHunks`) and unified diff generator. |
-| **Services & Tooling** | [`src/service.mjs`](../src/service.mjs) | Headless formatting service shared between CLI and editor adapters. Resolves effective configuration and manages ignore status. |
-| | [`src/config.mjs`](../src/config.mjs) | Discovery of `.fcfmt.json`, `.editorconfig`, and `.fcfmtignore`. Implements cascading precedence, glob pattern overrides, and provenance tracking. |
-| | [`src/config-registry.mjs`](../src/config-registry.mjs) | Single source of truth for all formatting options, defaults, validators, and CLI mappings. Powers automated schema generation. |
-| | [`bin/fcfmt.mjs`](../bin/fcfmt.mjs) / [`src/cli.mjs`](../src/cli.mjs) | Command-line interface with atomic batch preflight verification, sibling temporary file commit, and `--cache` integration. |
-| | [`extension/src/extension.cjs`](../extension/src/extension.cjs) | VS Code extension adapter providing Document Formatting (`Shift+Alt+F`), Range Formatting (`Ctrl+K, Ctrl+F`), in-memory config caching, and file watchers. |
-
----
-
-## 4. Defense-in-Depth Safety Architecture
-
-To guarantee that the formatter never silently introduces syntax drift or loses code comments, v5 uses two independent validation layers:
+## Pipeline (format)
 
 ```text
-Input Source  ───────────────────────────────┐
-      │                                       │
-      ▼                                       ▼
-1. Lossless Lexing                      Re-lex Output
-      │                                       │
-      ▼                                       ▼
-  Original Tokens ═════════════════════► Output Tokens
-  (Kind, Text, Position)               (Kind, Text)
-                                              │
-                            [Layer 1: Token Identity Check]
-                            - Every code token must match 1-to-1
-                            - Every comment must be preserved
-                            - No token merging (e.g. + + into ++)
-                                              │
-                                              ▼
-                            [Layer 2: AST Oracle Acceptance]
-                            - Output parsed through CST parser
-                            - Output tested against gcc/fccompile
+source
+  -> lex (src/lex/*)                     lossless tokens + spans
+  -> parse (src/syntax/*)                typed CST/AST + diagnostics
+  -> pragmas/import organize (format/*)  fcfmt-ignore ranges, optional import sort
+  -> print (src/format/*)                Doc IR (Wadler-Leijen)
+  -> render (src/format/doc.mjs)         width-aware layout
+  -> self-check                          re-lex/reparse + token identity
+  -> output or diagnostics (no partial output)
 ```
 
-1. **Layer 1: Token Sequence Identity**:
-   - After formatting, the output text is immediately re-lexed.
-   - The sequence of non-trivia tokens (`codeTokens`) must match the original token stream item-for-item in both `kind` and `text`.
-   - Every comment token in the input must be accounted for in the output.
-   - If any token is missing, mutated, or merged (e.g. two separate `+` tokens collapsing into `++`), the formatted output is discarded and an error diagnostic is raised.
-2. **Layer 2: AST Oracle Acceptance Gate**:
-   - The output is re-parsed through the structural parser and verified against the Craftland Studio ANTLR grammar bundle (`craftlandstudio.ffugclanguage-1.11.0`).
-   - In automated test gates, formatted fixtures are passed directly to the real Craftland compiler executable (`fccompile.exe`).
+## Module map
 
----
+| Area | Modules | Responsibility |
+|---|---|---|
+| Core utils | `src/core/chars.mjs`, `source.mjs` | char/line helpers, source text wrapper |
+| Lex | `src/lex/scanner.mjs`, `tokens.mjs`, `lexicon.generated.mjs` | lossless lexer, token kinds, generated lexicon |
+| Syntax | `src/syntax/parser.mjs`, `ast.mjs`, `nodes.mjs`, `token-stream.mjs` | tolerant/strict-ish structural parser, typed nodes/roles |
+| Resolve | `src/resolve/imports.mjs`, `scope.mjs`, `project.mjs` | import resolution, scope/name table, project index |
+| Format | `src/format/format.mjs`, `core.mjs`, `doc.mjs`, `parts.mjs`, `spacing.mjs`, `style.mjs`, `pragmas.mjs`, `imports.mjs` | format entry, printer, Doc IR/render, spacing/style, pragmas, import sort |
+| Config | `src/config/registry.mjs` | option defs/defaults/validation (single source) |
+| Symbols | `src/symbols/extractor.mjs`, `index.mjs`, `query.mjs`, `persist.mjs` | symbol extraction, workspace index, queries, snapshot restore/save |
+| Lint | `src/lint/engine.mjs`, `rules/*`, `registry.generated.mjs` | rule engine + rules (Tier A codes from registry) |
+| Graphify | `src/graphify/*` | graph/mermaid extraction over resolve/index |
+| Service (IO) | `src/service/{cli,config,files,fs-host,discovery,cache,diff,format-service,lint-config,extension-core,index-store}.mjs` | file discovery/config/cache/diff/CLI; extension core composition |
+| Entrypoints | `bin/fcfmt.mjs`, `bin/fclint.mjs`, `src/index.mjs` | CLI + public exports |
+| VSCode host | `extension/src/extension.cjs`, `extension/src/host/*` | thin adapter: config bridge, diagnostics, commands, providers, edits |
 
-## 5. The Wadler-Leijen Layout Engine
+## Safety gates
 
-Unlike traditional formatters that use imperative token writers with mutating column stacks, v5 builds an intermediate representation (IR) using algebraic document combinators:
+1. **Parse gate:** no formatted output on parse diagnostics.
+2. **Pragma gate:** malformed ignore pragmas fail.
+3. **Self-check:** formatted output must re-lex/reparse; token identity preserved (except explicit canonical-header mode behavior).
+4. **Range/CLI application:** minimal/range edits; atomic write path in CLI.
 
-- **`text(content)`**: Atomic text string that cannot be broken.
-- **`line`**: A newline when broken; a single space when flattened inside a fitting group.
-- **`softline`**: A newline when broken; empty string `""` when flattened.
-- **`hardline`**: An unconditional newline that forces its enclosing groups to break.
-- **`group(doc)`**: Tells the renderer to try fitting `doc` on a single line within `printWidth`. If it fits, all interior `line` nodes become spaces. If it exceeds `printWidth`, the group breaks and all `line` nodes become newlines.
-- **`indent(doc)`**: Indents all broken lines inside `doc` by the configured indent size.
-- **`ifBreak(brokenDoc, flatDoc)`**: Conditional branching node that renders `brokenDoc` if the enclosing group broke, or `flatDoc` if it fit on a single line (used for trailing commas, matrix separator padding, and statement closes).
+## Performance notes (measure before changing)
 
----
+- Baseline (v2.0.2, PVZ corpus 324 files, Node 24, 3 reps): total 1905ms, median 3.91ms, p95 17.42ms, 0 failures. v1.5.0 same corpus: total 2126ms, median 3.69ms, p95 24.06ms.
+- CPU hotspot (v2): `format/doc.mjs` `flatWidth`/`render` dominate, then parts/lexer. Optimize only with bench + full tests.
 
-## 6. Range Formatting Architecture
+## Historical docs
 
-When a developer formats a selection (`Ctrl+K, Ctrl+F`), `fc-format-v5` uses **Full-Context Line-Bound Slicing**:
-
-1. The entire document is formatted in memory in full context (`< 3ms`). This guarantees that all scope levels, parent indentations, and block braces are 100% syntactically correct.
-2. The Myers diff algorithm in [`src/diff.mjs`](../src/diff.mjs) compares the original lines against the formatted lines to compute isolated `LineHunk` blocks.
-3. The extension expands the user's selected range to full line bounds and filters only the hunks that intersect with the selection.
-4. Only the intersecting hunks are converted into `vscode.TextEdit` replacements. Lines outside the selection remain completely untouched.
+`V2_ROADMAP.md`, `V2_STEP0_INVENTORY.md`, `V2_DEEP_AUDIT.md`, `V2_TEST_MATRIX.md` are planning/audit history; they may mention `src-v2`/v1 cutover stages. The live design is the code + this file.
