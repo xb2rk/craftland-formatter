@@ -17,7 +17,6 @@ test("public facade exports exactly the supported surface", () => {
     "lexSource",
     "nestLeaves",
     "optionLeaves",
-    "printerOptions",
     "validateLeaf",
   ]);
 });

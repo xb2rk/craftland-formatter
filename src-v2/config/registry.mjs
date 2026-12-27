@@ -1,7 +1,23 @@
 /**
- * Published formatter options. CLI help, JSON Schema, and the reference page
- * are derived from this list so a setting cannot exist only in one adapter.
+ * @fileoverview Published formatter options: the single source from which
+ * CLI flags, the JSON schema, VSCode settings and the reference page are
+ * generated (see scripts/gen-config-artifacts.mjs).
+ *
+ * This module is pure data plus validation. It knows nothing about the
+ * printer's internal style shape (that assembly belongs to the format
+ * package) and nothing about file discovery or precedence (that IO lives
+ * in the service layer). Option defaults are external contract: they are
+ * pinned by parity tests against the v1 registry until the v2 cutover.
+ *
+ * @typedef {{
+ *   path: string, type: "integer" | "boolean" | "enum",
+ *   values?: readonly string[], minimum?: number, maximum?: number,
+ *   default: number | boolean | string, cli: string,
+ *   description: string, example: number | boolean | string
+ * }} OptionDefinition
  */
+
+/** @type {readonly OptionDefinition[]} */
 export const OPTIONS = Object.freeze([
   { path: "printWidth", type: "integer", minimum: 1, default: 120, cli: "--print-width", description: "Target display columns for groups.", example: 100 },
   { path: "indent.style", type: "enum", values: ["space", "tab"], default: "space", cli: "--indent-style", description: "Indent with spaces or tabs.", example: "tab" },
@@ -29,88 +45,110 @@ export const OPTIONS = Object.freeze([
   { path: "syntax.canonicalHeaders", type: "enum", values: ["preserve", "canonical"], default: "preserve", cli: "--canonical-headers", description: "Keep or strip redundant parentheses around if/for/while condition headers.", example: "canonical" },
 ]);
 
-const byPath = new Map(OPTIONS.map((option) => [option.path, option]));
-const nestedParents = new Set(OPTIONS.map((option) => option.path.split(".")[0])
-  .filter((parent) => OPTIONS.some((option) => option.path.startsWith(`${parent}.`))));
+const BY_PATH = new Map(OPTIONS.map((option) => [option.path, option]));
+const NESTED_PARENTS = new Set(
+  OPTIONS.filter((option) => option.path.includes(".")).map((option) => option.path.split(".")[0]),
+);
 
+/** Error raised for any invalid published configuration value. */
 export class ConfigError extends Error {
+  /** @param {string} message */
   constructor(message) {
     super(message);
     this.name = "ConfigError";
   }
 }
 
-/** Return a fresh object because callers apply precedence to individual leaves. */
+/**
+ * Fresh flat leaf map of defaults: dotted path -> default value.
+ * Callers apply precedence per leaf, never mutate shared state.
+ * @returns {Record<string, number | boolean | string>}
+ */
 export function defaultLeaves() {
-  return Object.fromEntries(OPTIONS.map(({ path, default: value }) => [path, value]));
+  return Object.fromEntries(OPTIONS.map((option) => [option.path, option.default]));
 }
 
-/** @param {unknown} value */
+/**
+ * @param {unknown} value
+ * @returns {boolean} True for plain non-array objects.
+ */
 export function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Validate one setting using the same contract as the generated schema. */
+/**
+ * Validate one setting using the same contract as the generated schema.
+ * @param {string} path Dotted option path.
+ * @param {unknown} value
+ * @param {string} location Human-readable origin for the error message.
+ * @returns {number | boolean | string} The validated value.
+ */
 export function validateLeaf(path, value, location) {
-  const option = byPath.get(path);
-
+  const option = BY_PATH.get(path);
   if (!option) {
     throw new ConfigError(`${location}: unknown option ${path}`);
   }
-
-  if (option.type === "integer" && (!Number.isInteger(value) || value < option.minimum ||
-      option.maximum !== undefined && value > option.maximum)) {
-    const range = option.maximum === undefined ? `>= ${option.minimum}` :
-      `between ${option.minimum} and ${option.maximum}`;
-    throw new ConfigError(`${location}: ${path} must be an integer ${range}`);
+  if (option.type === "integer") {
+    const valid = Number.isInteger(value) &&
+      (option.minimum === undefined || value >= option.minimum) &&
+      (option.maximum === undefined || value <= option.maximum);
+    if (!valid) {
+      const range = option.maximum === undefined
+        ? `>= ${option.minimum}`
+        : `between ${option.minimum} and ${option.maximum}`;
+      throw new ConfigError(`${location}: ${path} must be an integer ${range}`);
+    }
+    return value;
   }
-
-  if (option.type === "boolean" && typeof value !== "boolean") {
-    throw new ConfigError(`${location}: ${path} must be true or false`);
+  if (option.type === "boolean") {
+    if (typeof value !== "boolean") {
+      throw new ConfigError(`${location}: ${path} must be true or false`);
+    }
+    return value;
   }
-
-  if (option.type === "enum" && !option.values.includes(value)) {
+  if (!option.values.includes(value)) {
     throw new ConfigError(`${location}: ${path} must be one of ${option.values.join(", ")}`);
   }
-
   return value;
 }
 
-/** Flatten and reject unknown keys, including unknown nested keys. */
+/**
+ * Flatten a nested public config object into validated dotted leaves.
+ * Unknown keys at either level are rejected.
+ * @param {unknown} input
+ * @param {string} location
+ * @returns {Record<string, number | boolean | string>}
+ */
 export function optionLeaves(input, location) {
   if (!isObject(input)) {
     throw new ConfigError(`${location}: options must be an object`);
   }
-
   const leaves = {};
-
   for (const [key, value] of Object.entries(input)) {
-    if (nestedParents.has(key)) {
+    if (NESTED_PARENTS.has(key)) {
       if (!isObject(value)) {
         throw new ConfigError(`${location}: ${key} must be an object`);
       }
-
       for (const [nested, nestedValue] of Object.entries(value)) {
         const path = `${key}.${nested}`;
         leaves[path] = validateLeaf(path, nestedValue, location);
       }
-
       continue;
     }
-
     leaves[key] = validateLeaf(key, value, location);
   }
-
   return leaves;
 }
 
-/** Rebuild the public nested shape from validated leaves. */
+/**
+ * Rebuild the public nested shape from validated leaves.
+ * @param {Readonly<Record<string, unknown>>} leaves
+ * @returns {Record<string, unknown>}
+ */
 export function nestLeaves(leaves) {
   const result = {};
-
   for (const [path, value] of Object.entries(leaves)) {
     const [parent, child] = path.split(".");
-
     if (child) {
       result[parent] ??= {};
       result[parent][child] = value;
@@ -118,45 +156,5 @@ export function nestLeaves(leaves) {
       result[parent] = value;
     }
   }
-
   return result;
-}
-
-/** Adapt published config keys to the Phase 3 printer's compact style input. */
-export function printerOptions(leaves) {
-  return {
-    printWidth: leaves.printWidth,
-    indentUnit: leaves["indent.style"] === "tab" ? "\t" : " ".repeat(leaves["indent.size"]),
-    continuationIndent: leaves["indent.continuation"],
-    alignment: {
-      collections: leaves["alignment.collections"],
-      enums: leaves["alignment.enums"],
-      fields: leaves["alignment.fields"],
-    },
-    imports: { sort: leaves["imports.sort"] },
-    endOfLine: leaves.endOfLine,
-    finalNewline: leaves.finalNewline,
-    lineBreaks: leaves.lineBreaks,
-    wrap: {
-      calls: leaves["wrap.calls"],
-      parameters: leaves["wrap.parameters"],
-      collections: leaves["wrap.collections"],
-      conditions: leaves["wrap.conditions"],
-    },
-    spacing: {
-      operators: leaves["spacing.operators"],
-      assignment: leaves["spacing.assignment"],
-      comma: leaves["spacing.comma"],
-      brackets: leaves["spacing.brackets"],
-    },
-    blankLines: {
-      maxConsecutive: leaves["blankLines.maxConsecutive"],
-      afterImports: leaves["blankLines.afterImports"],
-      betweenMembers: leaves["blankLines.betweenMembers"],
-      betweenFunctions: leaves["blankLines.betweenFunctions"],
-    },
-    syntax: {
-      canonicalHeaders: leaves["syntax.canonicalHeaders"],
-    },
-  };
 }

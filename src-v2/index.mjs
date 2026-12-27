@@ -16,7 +16,6 @@ export {
   validateLeaf,
   optionLeaves,
   nestLeaves,
-  printerOptions,
 } from "./config/registry.mjs";
 export { SourceText, createSourceText } from "./core/source.mjs";
 export { NodeKind, createNode, isNodeKind } from "./syntax/ast.mjs";
