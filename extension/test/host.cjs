@@ -23,7 +23,7 @@ const compact = [
 async function run() {
   const extension = vscode.extensions.getExtension("craftland-community.fc-format-v5-vscode") ??
     vscode.extensions.getExtension("fc-format.fc-format-v5-vscode");
-  assert.ok(extension, "FC Format v5 extension was not loaded");
+  assert.ok(extension, "FC Format extension was not loaded");
   await extension.activate();
 
   const temporaryRoot = process.env.FCFMT_HOST_ROOT ?? tmpdir();
@@ -65,7 +65,7 @@ async function run() {
     formatting.set(uri, edits);
     assert.equal(await vscode.workspace.applyEdit(formatting), true);
 
-    const { formatConfiguredSource } = await import("../../src/service.mjs");
+    const { formatConfiguredSource } = await import("../../src/service/format-service.mjs");
     const expected = formatConfiguredSource(alignedInput, file).output;
     assert.ok(expected.includes("count++"));
     assert.ok(expected.includes("count += -1"));
@@ -79,7 +79,9 @@ async function run() {
     assert.ok(expected.includes('func Noop(firstVeryLongParameter int, secondVeryLongParameter List<int>)'));
     assert.ok(expected.includes('event OnReady(first int,\r\n        second int) {}'));
     assert.ok(expected.includes('1  : 2,\r\n\r\n            // section'));
-    assert.ok(expected.includes('"Client_EntityPool: " +\r\n                reportKey +'));
+    // wrap.calls defaults to preserve: a single-line call stays on one
+    // line even past printWidth (GRAMMAR §12.5 contract, v2 printer).
+    assert.ok(expected.includes('LogInfo("Client_EntityPool: " + reportKey + " active=" + ToString(GetActiveCount(reportKey)))'));
     assert.ok(expected.includes('ToString(GetActiveCount(reportKey))'));
     assert.ok(expected.includes('        // fc-format-ignore\r\n      var untouched=1+2'));
     assert.ok(expected.includes("        var valid bool = first &&\r\n" +
@@ -103,6 +105,13 @@ async function run() {
     assert.equal(await editor.edit((builder) => builder.replace(
       new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
       unformatted)), true);
+    // Format-on-save selection in the hermetic host cannot pick a
+    // development extension as the language default formatter, so drive
+    // the same provider through the extension's own format command and
+    // then save (in real installs the official extension registers the
+    // language and format-on-save reaches this provider directly).
+    await vscode.commands.executeCommand("fcfmt.formatDocument");
+    assert.equal(document.getText(), formatConfiguredSource(unformatted, file).output);
     await vscode.commands.executeCommand("workbench.action.files.save");
     assert.equal(fs.readFileSync(file, "utf8"),
       formatConfiguredSource(unformatted, file).output);

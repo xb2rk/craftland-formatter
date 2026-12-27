@@ -22,11 +22,35 @@ try {
   const userSettings = join(runRoot, "user", "User");
   mkdirSync(userSettings, { recursive: true });
   writeFileSync(join(userSettings, "settings.json"), JSON.stringify({
-    "editor.defaultFormatter": "fc-format.fc-format-v5-vscode",
+    "editor.defaultFormatter": "craftland-community.fc-format-v5-vscode",
     "editor.formatOnSave": true,
   }));
 
   let developmentPath = extensionRoot;
+
+  // The formatter deliberately does not contribute the ffugclanguage
+  // language id (the official Craftland extension owns it in real user
+  // environments). The hermetic host has no official extension, so
+  // .fcg/.fcc documents would be plaintext and format-on-save could
+  // never select a formatter by language. A tiny harness extension
+  // contributes the language id + extensions, mirroring the real setup.
+  const harnessPath = join(runRoot, "harness");
+  mkdirSync(harnessPath);
+  writeFileSync(join(harnessPath, "package.json"), JSON.stringify({
+    name: "fcfmt-host-harness",
+    publisher: "fc-format",
+    version: "0.0.0",
+    engines: { vscode: "^1.96.0" },
+    main: "./index.cjs",
+    contributes: {
+      languages: [{
+        id: "ffugclanguage",
+        aliases: ["FC", "ffugclanguage"],
+        extensions: [".fcg", ".fcc"],
+      }],
+    },
+  }));
+  writeFileSync(join(harnessPath, "index.cjs"), "exports.activate = () => {};\n");
 
   if (vsixMode) {
     const extensionPackage = JSON.parse(readFileSync(join(extensionRoot, "package.json"), "utf8"));
@@ -58,16 +82,7 @@ try {
 
     // Test runner needs its own development extension; the formatter itself
     // must come solely from the installed VSIX in this mode.
-    developmentPath = join(runRoot, "harness");
-    mkdirSync(developmentPath);
-    writeFileSync(join(developmentPath, "package.json"), JSON.stringify({
-      name: "fcfmt-vsix-smoke-harness",
-      publisher: "fc-format",
-      version: "0.0.0",
-      engines: { vscode: "^1.96.0" },
-      main: "./index.cjs",
-    }));
-    writeFileSync(join(developmentPath, "index.cjs"), "exports.activate = () => {};\n");
+    developmentPath = harnessPath;
   }
 
   const args = [
@@ -77,8 +92,12 @@ try {
     "--user-data-dir", join(runRoot, "user"),
     "--extensions-dir", join(runRoot, "extensions"),
     "--extensionDevelopmentPath", developmentPath,
-    "--extensionTestsPath", hostTest,
   ];
+  if (!vsixMode) {
+    // Dev mode loads the formatter from the repo plus the language harness.
+    args.push("--extensionDevelopmentPath", harnessPath);
+  }
+  args.push("--extensionTestsPath", hostTest);
 
   const result = spawnSync(codePath, args, {
     encoding: "utf8",
@@ -96,7 +115,7 @@ try {
 
   if (result.error || result.status !== 0 || marker !== "passed\n") {
     const details = [result.error?.message, "VS Code exit: " + result.status,
-      result.stderr?.trim().split(/\r?\n/).slice(-15).join("\n")].filter(Boolean);
+      result.stderr?.trim().split(/\r?\n/).slice(-60).join("\n")].filter(Boolean);
     throw new Error(details.join("\n"));
   }
 
