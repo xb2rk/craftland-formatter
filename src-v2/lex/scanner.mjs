@@ -152,9 +152,21 @@ export function lexSource(source) {
     const { end, closed } = scanQuotedEnd(source, offset, quote);
     if (!closed) {
       error(DIAGNOSTIC_CODES.UnterminatedString, "Unterminated quoted literal", end);
-    } else {
-      emit(quote === '"' ? SCANNER_KINDS.InterpretedString : SCANNER_KINDS.Rune, end, Syntax);
+      return;
     }
+    if (quote === "'") {
+      // Oracle RUNE_LIT is exactly one character or one escape sequence;
+      // '' and 'ab' are lexer errors there (GRAMMAR §2.12).
+      const content = source.slice(offset + 1, end - 1);
+      const valid = content.startsWith("\\") ? content.length === 2 : [...content].length === 1;
+      if (!valid) {
+        error(DIAGNOSTIC_CODES.InvalidRuneLiteral, "Invalid rune literal", end);
+        return;
+      }
+      emit(SCANNER_KINDS.Rune, end, Syntax);
+      return;
+    }
+    emit(SCANNER_KINDS.InterpretedString, end, Syntax);
   }
 
   function scanWord() {

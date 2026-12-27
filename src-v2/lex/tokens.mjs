@@ -56,5 +56,6 @@ export const DIAGNOSTIC_CODES = Object.freeze({
   UnterminatedComment: "unterminated-comment",
   UnterminatedRawString: "unterminated-raw-string",
   UnterminatedString: "unterminated-string",
+  InvalidRuneLiteral: "invalid-rune-literal",
   UnexpectedCharacter: "unexpected-character",
 });
