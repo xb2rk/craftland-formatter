@@ -49,12 +49,23 @@ Việc:
 
 Acceptance:
 
-- [ ] Tag `v1.5.1` tồn tại trên GitHub formatter repo, trỏ đúng split tip.
-- [ ] Diff cây (bỏ qua CRLF) giữa formatter@`v1.5.1` và PVZ `tools/fc-format`@HEAD rỗng.
-- [ ] `node scripts/test.mjs` trong clone formatter xanh (hoặc ghi rõ phần
-      skip do thiếu oracle/corpus và lý do).
-- [ ] `main` của formatter đã fast-forward **hoặc** có báo cáo divergence chờ duyệt.
-- [ ] PVZ có remote `formatter`; không có sửa đổi nào ngoài `tools/fc-format` trong commit docs.
+- [x] Tag `v1.5.1` tồn tại trên GitHub formatter repo, trỏ đúng split tip
+      (`bf79fb3190d084b23b5084e8678ed5aa426c2bf9`; annotated tag `ec6fecdc...`).
+- [x] Cây khớp: tree hash formatter@`v1.5.1` = PVZ `tools/fc-format`@HEAD =
+      `da00be9f769f3be0064571b8cc5aadc78f61dc9a` (git object identity, chặt hơn diff CRLF).
+- [x] `node scripts/test.mjs` trong clone: 306 tests, 119 pass, 183 fail,
+      4 skipped — **không xanh**, theo nhánh "ghi rõ lý do" của tiêu chí:
+      165 lỗi thiếu bundle oracle pin `1.11.1` (máy hiện chỉ có extension
+      `1.12.0`; thuộc Phase 2), 1 lỗi `schema.json` stale có sẵn trong tree,
+      1 lỗi corpus path `GridMath.fcg` khi clone nằm ngoài layout Studio
+      Projects. Flip không gây thêm failure (tree identical với PVZ).
+- [x] `main` không fast-forward được vì hai history không có tổ tiên chung
+      (`merge-base` rỗng; PVZ tích hợp bằng copy/squash). Đã xử lý theo
+      **phương án A được duyệt**: force-push split tip lên `main` bằng
+      `--force-with-lease=main:3de7d1e...`; tags cũ `v0.1.0`–`v1.5.0` còn
+      nguyên trên GitHub (giữ history cũ qua tags).
+- [x] PVZ có remote `formatter`; commit docs `6b85959a` chỉ gồm
+      `tools/fc-format/AGENTS.md`, `SUBTREE.md`, `docs/` (10 files).
 
 Lệnh tham chiếu (chạy trong PVZ root):
 
