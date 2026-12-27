@@ -8,9 +8,9 @@
     "fclint": "./bin/fclint.mjs"
   },
   "exports": {
-    ".": "./src/printer.mjs",
-    "./config": "./src/config.mjs",
-    "./service": "./src/service.mjs",
+    ".": "./src/index.mjs",
+    "./config": "./src/config/registry.mjs",
+    "./service": "./src/service/format-service.mjs",
     "./lint": "./src/lint/engine.mjs"
   },
   "engines": {
@@ -24,7 +24,6 @@
     "test": "node scripts/test.mjs",
     "test:grammar": "node --test tests/grammar-oracle.test.mjs tests/layout-safety.test.mjs tests/grammar-matrix.test.mjs tests/trivia-safety.test.mjs",
     "test:syntax": "node --test tests/syntax.test.mjs tests/grammar-parity.test.mjs",
-    "test:v2": "node --test tests/lex.test.mjs tests/config.test.mjs tests/source.test.mjs tests/architecture.test.mjs tests/api.test.mjs tests/parser.test.mjs tests/format.test.mjs tests/resolve.test.mjs tests/symbols.test.mjs tests/index.test.mjs tests/persist.test.mjs tests/graphify.test.mjs tests/lint.test.mjs tests/cli.test.mjs tests/cache.test.mjs tests/lint-config.test.mjs tests/diff.test.mjs tests/extension.test.mjs tests/grammar-oracle.test.mjs tests/grammar-matrix.test.mjs tests/grammar-parity.test.mjs tests/checker.test.mjs tests/collection-alignment.test.mjs tests/declaration-alignment.test.mjs tests/layout-regressions.test.mjs tests/layout-safety.test.mjs tests/logical-layout.test.mjs tests/operator-spacing.test.mjs tests/printer.test.mjs tests/style-parity.test.mjs tests/syntax.test.mjs tests/trivia-safety.test.mjs",
     "test:printer": "node --test tests/printer.test.mjs tests/logical-layout.test.mjs tests/collection-alignment.test.mjs tests/operator-spacing.test.mjs tests/style-parity.test.mjs tests/layout-regressions.test.mjs",
     "test:cli": "node --test tests/cli.test.mjs",
     "test:extension": "node --test tests/extension.test.mjs",
@@ -32,6 +31,7 @@
     "test:extension:vsix": "node scripts/test-extension-host.mjs --vsix",
     "test:fixtures": "node --test tests/fixtures.test.mjs",
     "verify": "node scripts/test.mjs && node scripts/gen-config-artifacts.mjs --check && node scripts/gen-lexicon.mjs --check && node scripts/gen-lint-registry.mjs --check",
+    "ci": "npm run verify && npm run build:extension",
     "clean": "node scripts/clean.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "config:generate": "node scripts/gen-config-artifacts.mjs",
