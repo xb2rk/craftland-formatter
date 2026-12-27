@@ -44,15 +44,15 @@ export function adaptOptions(input = {}, source = "") {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new ConfigError("formatSource options must be an object");
   }
-  const keys = Object.keys(input);
-  const looksFlat = keys.some((key) => FLAT_KEYS.has(key));
   const leaves = { ...defaultLeaves() };
-  if (looksFlat) {
-    for (const [path, value] of Object.entries(input)) {
-      leaves[path] = validateLeaf(path, value, "formatSource options");
+  for (const [key, value] of Object.entries(input)) {
+    if (FLAT_KEYS.has(key)) {
+      leaves[key] = validateLeaf(key, value, "formatSource options");
+    } else {
+      // Nested group ({ wrap: { calls: "auto" } }) or a mixed bag: route
+      // object values through the nested validator, scalars fail there.
+      Object.assign(leaves, optionLeaves({ [key]: value }, "formatSource options"));
     }
-  } else if (keys.length > 0) {
-    Object.assign(leaves, optionLeaves(input, "formatSource options"));
   }
 
   let eol = LF;

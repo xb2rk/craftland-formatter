@@ -550,26 +550,37 @@ export class PrinterContext {
     const footer = row.parts.length === 0 ? row.leading : [];
     if (row.parts.length > 0) rows.push(row);
 
+    const aligned = this.style.alignment.collections && rows.length > 0
+      ? this.alignCollectionItems(rows.map((r) => r.parts), node.kind)
+      : null;
+
     const docs = [];
-    for (const r of rows) {
+    let previousEnd = open.end;
+    rows.forEach((r, index) => {
       for (const comment of r.leading) {
-        docs.push(hardline, this.printPart(comment, node.kind));
+        docs.push(this.sourceBreak(previousEnd, comment.start), this.printPart(comment, node.kind));
+        previousEnd = comment.end;
       }
       docs.push(
-        hardline,
-        group(this.printParts(r.parts, node.kind), this.logicalMode(r.parts)),
+        this.sourceBreak(previousEnd, r.parts[0].start),
+        aligned?.[index] ?? group(this.printParts(r.parts, node.kind), this.logicalMode(r.parts)),
         text(","),
       );
+      previousEnd = r.end ?? r.parts.at(-1).end;
+      let lastTrailingEnd = null;
       for (const comment of r.trailing) {
         docs.push(text("  "), this.printPart(comment, node.kind));
+        lastTrailingEnd = comment.end;
       }
-    }
+      if (lastTrailingEnd !== null) previousEnd = lastTrailingEnd;
+    });
     for (const comment of footer) {
-      docs.push(hardline, this.printPart(comment, node.kind));
+      docs.push(this.sourceBreak(previousEnd, comment.start), this.printPart(comment, node.kind));
+      previousEnd = comment.end;
     }
-    docs.push(hardline, text(close.text));
+    const closing = this.sourceBreak(previousEnd, close.start);
     const headDoc = headParts.length ? this.printSequence(headParts, node.kind) : emptyText;
-    return concat(headDoc, text(open.text), indent(concat(...docs), 1));
+    return concat(headDoc, text(open.text), indent(concat(...docs), 1), closing, text(close.text));
   }
 
   /**
@@ -601,6 +612,14 @@ export class PrinterContext {
     }
 
     const headDoc = headParts.length ? this.printSequence(headParts, kind) : emptyText;
+    if (kind === "Parenthesized") {
+      // Grouping parens never break right after '(' (v1 contract): only
+      // logical operators inside may break, with continuation indent.
+      return group(
+        concat(headDoc, text(open.text), this.printParts(interior, kind), text(close.text)),
+        this.logicalMode(interior),
+      );
+    }
     if (kind === "ParameterList" && this.style.wrap.parameters === "preserve") {
       return this.printPreservedParameterList(node, open, close, interior, headDoc);
     }

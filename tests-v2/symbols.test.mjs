@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-// Legacy differential oracle only (expires at Phase 8 cutover).
-import { parseSource as parseV1 } from "../src/syntax/parser.mjs";
-import { extractSymbols as extractV1 } from "../src/symbols/extractor.mjs";
-
 import { lexSource } from "../src-v2/lex/lexer.mjs";
 import { buildNameTable } from "../src-v2/resolve/scope.mjs";
 import { createFileUnit } from "../src-v2/resolve/project.mjs";
@@ -140,15 +136,19 @@ function shape(symbols) {
   return symbols.map((s) => [s.name, s.kind, s.detail, shape(s.children ?? [])]);
 }
 
-test("differential: shapes match v1 extractor on shared-behaviour samples", () => {
-  const samples = [
-    ['import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n  _KEY string = "k"\n  func Run(a int) bool { return true }\n  event Done() {}\n}\n', "fcg"],
-    ['import "StdLibrary.fcc" as StdLibrary\nenum Color { Red = 0 }\ntuple SpawnInfo { position Vector3 }\n', "fcc"],
-  ];
-  for (const [source, kind] of samples) {
-    const v1 = extractV1(parseV1(source, kind).tree, kind);
-    const filesPath = kind === "fcc" ? "/proj/Demo.fcc" : "/proj/Demo.fcg";
-    const v2 = extractSymbols(createFileUnit(filesPath, source));
-    assert.deepEqual(shape(v2), shape(v1), kind + " sample");
-  }
+test("golden: extractor shapes match the frozen v1 contract samples", () => {
+  const fcgSource = 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n  _KEY string = "k"\n  func Run(a int) bool { return true }\n  event Done() {}\n}\n';
+  assert.deepEqual(shape(extractSymbols(createFileUnit("/proj/Demo.fcg", fcgSource))), [
+    ["Demo", "Graph", "graph", [
+      ["_KEY", "Property", 'string = "k"', []],
+      ["Run", "Function", "(a int) : bool", []],
+      ["Done", "EventListener", "event ()", []],
+    ]],
+  ]);
+
+  const fccSource = 'import "StdLibrary.fcc" as StdLibrary\nenum Color { Red = 0 }\ntuple SpawnInfo { position Vector3 }\n';
+  assert.deepEqual(shape(extractSymbols(createFileUnit("/proj/Demo.fcc", fccSource))), [
+    ["Color", "Enum", "enum", [["Red", "EnumMember", "= 0", []]]],
+    ["SpawnInfo", "Tuple", "tuple", [["position", "Property", "Vector3", []]]],
+  ]);
 });

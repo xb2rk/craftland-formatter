@@ -1189,8 +1189,9 @@ class Parser {
     if (BINARY_OPS.has(last.text) || ASSIGN_OPS.has(last.text) || last.text === "." || last.text === ",") {
       // A trailing '>'/'<' usually closes/opens a generic (`thisEntity<Entity>`,
       // `target<Collider>`); angle brackets are ambiguous with comparison
-      // operators, so only unambiguous trailing operators fail here.
-      if (!PREFIX_OPS.has(last.text) && last.text !== ">" && last.text !== "<") {
+      // operators, so only unambiguous trailing operators fail here. A
+      // trailing '+'/'-' is a missing operand, never a valid unary end.
+      if (last.text !== ">" && last.text !== "<") {
         this.fail(C.InvalidOperatorSequence, `Expression ends after '${last.text}'.`, last);
       }
     }
@@ -1332,7 +1333,11 @@ class Parser {
         continue;
       }
       if (token.text === "(" || token.text === "[" || token.text === "{") {
-        const childKind = token.text === "(" ? N.Parenthesized : token.text === "[" ? N.Index : N.Collection;
+        // Nested call classification mirrors readExpression: a '(' after a
+        // non-barrier token is a call, not grouping (printer glues it).
+        const childKind = token.text === "("
+          ? (prevToken && !isCallBarrier(prevToken) ? N.Call : N.Parenthesized)
+          : token.text === "[" ? N.Index : N.Collection;
         const childUsage = token.text === "{" ? "collection" : token.text === "(" ? "value" : undefined;
         const childHead = token.text === "{" ? prevToken : null;
         if (token.text === "{" && prevToken?.text === "LocString") {

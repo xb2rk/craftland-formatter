@@ -987,39 +987,9 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
 
 async function activate(context) {
   const vscode = require("vscode");
-  const [service, config, syntax, diff, lint, imports, symbols, indexer] = await Promise.all([
-    import("./core/service.mjs"),
-    import("./core/config.mjs"),
-    import("./core/syntax/parser.mjs"),
-    import("./core/diff.mjs"),
-    import("./core/lint/engine.mjs"),
-    import("./core/imports.mjs"),
-    import("./core/symbols/extractor.mjs"),
-    import("./core/symbols/indexer.mjs"),
-  ]);
+  const adapter = await import("./core/service/extension-core.mjs");
 
-  createExtension(vscode, {
-    formatConfiguredSource: service.formatConfiguredSource,
-    resolveConfig: config.resolveConfig,
-    parseSource: syntax.parseSource,
-    computeLineHunks: diff.computeLineHunks,
-    lintSource: lint.lintSource,
-    lintDocument: lint.lintDocument,
-    organizeImports: imports.organizeImports,
-    extractSymbols: symbols.extractSymbols,
-    getFileIndex: indexer.getFileIndex,
-    getMemberCompletions: indexer.getMemberCompletions,
-    getLocalCompletions: indexer.getLocalCompletions,
-    findDefinition: indexer.findDefinition,
-    clearIndexCache: indexer.clearIndexCache,
-    getFoldingRanges: indexer.getFoldingRanges,
-    getDocumentLinks: indexer.getDocumentLinks,
-    getSignatureHelp: indexer.getSignatureHelp,
-    searchWorkspaceSymbols: indexer.searchWorkspaceSymbols,
-    warmupWorkspaceIndex: indexer.warmupWorkspaceIndex,
-    updateFileIndex: indexer.updateFileIndex,
-    removeFileFromIndex: indexer.removeFileFromIndex,
-  }, context);
+  createExtension(vscode, adapter.createExtensionCore(), context);
 }
 
 function deactivate() {}
