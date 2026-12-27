@@ -104,67 +104,129 @@ Acceptance:
       trí repo, 2 do default-param ở trên, 1 `schema.json` stale có sẵn,
       1 extension-build đếm file 45≠36 do inventory docs tăng từ Phase 1.
 
-## Phase 3 — Lấp test matrix P0 (đỏ trước)
+## Phase 3 — Pivot: v2.0 là clean rewrite `src-v2` (quyết định đã duyệt)
 
-Việc: thêm cases §7.10 switch, §6.3/§10.2 default-param, §11 ambiguity vào
-`tests/grammar-matrix.test.mjs` và fixtures reject vào
-`grammar/compiler-fixtures.json`; thay case cũ "switch is absent from 1.11.0".
+Thay cho hướng tiến hoá tại chỗ (Phase 3–7 cũ), maintainer chốt làm lại từ đầu
+kiểu compiler-v2: thư mục `src-v2/` song song với `src/` v1 đóng băng; tới
+cutover mới chuyển `src-v2/*` thành `src/` và xoá v1 trong cùng một commit.
+Thứ mang sang nguyên vẹn: `grammar/` (baseline 1.12.0, rule-families, fixtures),
+thiết kế test matrix, extension host, docs. Linter/indexer/config làm lại trên
+nền kiến trúc mới — tính năng phải giữ tương đương qua các test port.
 
-Acceptance:
+Kiến trúc package:
 
-- [ ] Matrix có đủ accept/edge/reject/idempotent cho P0.
-- [ ] Tests fail đúng lý do thiếu tính năng (output được ghi trong commit/PR mô tả).
-- [ ] Không có test nào bị xoá/nới lỏng để qua một cách lặng lẽ.
+| Package | Trách nhiệm |
+|---|---|
+| `lex/` | Lexer + lexicon generated (port từ v1 đã đúng) |
+| `syntax/` | AST typed (kind/span/trivia) + recursive-descent parser theo rule families, gồm default-param + switch; chế độ tolerant cho completion |
+| `resolve/` | **Một đồ thị resolve dùng chung** (scope, imports, foundational types) cho lint + indexer + completion + graphify — mục 1 đã duyệt |
+| `format/` | Doc algebra + printer tách theo họ node; layout rule suy từ config |
+| `config/` | Một registry `OPTIONS` sinh CLI flag/schema/settings/docs (port từ v1) |
+| `symbols/` | Indexer + query APIs trên AST/resolve; **index tăng tiến, persist theo content-hash, invalidate theo file thay đổi ở tầng service** — mục 2 đã duyệt |
+| `lint/` | Engine + rule plugin `{id, severity, check(ctx)}` trên resolve; registry sinh từ rule modules |
+| `service/` | Lớp IO duy nhất; CLI và VSCode extension là adapter mỏng |
 
-## Phase 4 — OB56 syntax (2 increment nhỏ)
+Ranh giới extension: logic test được không cần VSCode host thì ở `src-v2`
+(bao gồm Ctrl+T workspace symbols, completion, definition, folding, links,
+diagnostics); extension chỉ đăng ký provider/command, dịch DTO ↔ kiểu
+`vscode.*`, giữ command IDs và chính sách nhường local cho official LSP.
+Core API dùng DTO trung tính + `AbortSignal`.
 
-4a. Default param `= basicLit` trong function signatures:
-parse + print + idempotent; bằng chứng thật gồm `a int = 255` trong StdLibrary.fcc 1.12.
-
-4b. `switch/case/default`: parse + print + idempotent; kiểm tra symbols/folding trong switch block.
-
-Acceptance (cho từng increment):
-
-- [ ] Cases P0 tương ứng xanh; format(format(x)) == format(x) trên cases đó.
-- [ ] Token/comment identity giữ nguyên với file hợp lệ.
-- [ ] `tests/syntax.test.mjs` + matrix + printer tests xanh; không regression corpus hiện có.
-
-## Phase 5 — IDE hardening
-
-Việc: completion/workspace symbols (Ctrl+T)/folding/links hoạt động với syntax
-mới; chốt xử lý definition/signature-help cho member/cross-file (local vẫn
-nhường official theo `V2_STEP0_INVENTORY.md` §C); quick-fix cho
-`no-unused-imports` nếu làm.
-
-Acceptance:
-
-- [ ] Symbols/extension tests có case với switch + default-param.
-- [ ] Hành vi nhường official cho local có test khoá; không popup/inlay trùng lặp.
-- [ ] Mọi provider đã đăng ký ở step 0 không regression.
-
-## Phase 6 — FCLint thành warning layer
-
-Việc: bảng map lint-rule ↔ stock diagnostic code trong registry; dedupe
-diagnostics fcfmt/official/compiler theo (file, range, rule-family); giữ
-`fclint` CLI contract + baseline.
+Chuẩn compiler-v2 áp dụng (cưỡng chế ở P1): core thuần không IO/env (arch-guard
+test quét import); diagnostic có code đóng qua registry, cấm stringly/parse-ngược
+ngoài parser; generated artifacts một nguồn + `--check` trong suite; evidence
+baseline/oracle pin hash; parity + benchmark gate (regression >5% phải ghi lý do);
+mỗi module có header why/invariant + JSDoc exported symbol. Không chép máy móc
+Go (wire/manifest/BlobStore), không TypeScript, không nạp plugin từ đĩa,
+không làm LSP server riêng.
 
 Acceptance:
 
-- [ ] Mỗi rule Tier A có stock code tương ứng hoặc ghi rõ JS-only.
-- [ ] Test chứng minh không nhân đôi diagnostic cùng range+family.
-- [ ] Exit codes của `fclint` không đổi; `linter.enabled` mặc định không đổi nếu chưa duyệt riêng.
+- [x] Quyết định pivot + kiến trúc + mục 1/2 được ghi nhận tại đây (duyệt bởi maintainer).
+- [ ] Mọi phase dưới đây có gate lệnh chạy thật; không claim xanh khi chưa chạy.
 
-## Phase 7 — Release v2.0.0 + sync về PVZ
+## Phase 4 — P1 Scaffold: `lex/` + `config/` + AST model + arch-guard
+
+Việc: port lexer + lexicon (đã 1.12.0) vào `src-v2/lex/`; port config registry
+vào `src-v2/config/` và regen artifacts cho sạch `--check`; định nghĩa AST
+node kinds/span/trivia + `SourceText` (offset UTF-16 ↔ line/column) ở
+`src-v2/syntax/` + `src-v2/core/`; dựng arch-guard test (pure packages cấm
+fs/env/child_process, chiều import một hướng) và facade `src-v2/index.mjs`.
+
+Acceptance:
+
+- [ ] Lex tests trong `tests-v2/`: token boundaries khớp oracle trên fixture mẫu (gồm `switch`/`case`/`default`, raw string, comment, BOM diagnostic).
+- [ ] Config parity: `OPTIONS`/defaults của v2 khớp v1 từng entry; `gen-config-artifacts --check` sạch.
+- [ ] Arch-guard xanh; `node --test tests-v2/...` (script `test:v2`) xanh.
+
+## Phase 5 — P2 Parser: AST đầy đủ theo GRAMMAR §3–§11
+
+Việc: recursive-descent parser theo rule families (file/imports, declarations/
+decorators, graph body, signatures gồm default-param `= basicLit` và `out var`,
+statements gồm switch/case/default, expressions/types/literals); matrix
+accept/edge/reject theo từng § chạy so với oracle 1.12.0; skeleton tolerant mode
+cho completion trên code dở.
+
+Acceptance:
+
+- [ ] Matrix P0 (§6.3, §7.10, §10.2, §11) + các § còn lại xanh so với oracle.
+- [ ] Corpus PVZ 324/324 parse được; StdLibrary.fcc 1.12.0 hết lỗi default-param.
+- [ ] Parse diagnostics có code/span; input hỏng không crash, không cây printable.
+
+## Phase 6 — P3 Format engine trên AST mới
+
+Việc: doc algebra + render port; printer tách theo họ node (declarations,
+statements kể cả switch, expressions, types); toàn bộ layout §12 suy từ config
+registry (indent/wrap/spacing/alignment/imports sort/blank lines/canonical
+headers); pragmas/ignore; range formatting giữ qua core edits.
+
+Acceptance:
+
+- [ ] Golden + idempotent tests theo §12 xanh; token/comment identity trên corpus.
+- [ ] `format(format(x)) == format(x)` gồm cả switch và default-param.
+- [ ] Bench printer trong ngưỡng đã ghi (regression >5% phải có lý do trong commit).
+
+## Phase 7 — P4 Resolve dùng chung + Symbols/indexer tăng tiến
+
+Việc: `resolve/` (scope/imports/foundational types) phục vụ cả lint, symbols,
+completion và graphify extractor port; indexer snapshot + persist theo
+content-hash, service invalidate theo file thay đổi; query APIs: document/
+workspace symbols (Ctrl+T), member/local completions, definition, signature
+help, folding ranges, document links — tất cả DTO trung tính + `AbortSignal`.
+Extension vẫn là host adapter mỏng như Phase 3.
+
+Acceptance:
+
+- [ ] Symbols tests port sang AST/resolve mới xanh, gồm switch + default-param.
+- [ ] Workspace symbol ranking (exact > prefix > substring) và giới hạn kết quả có test khoá.
+- [ ] Persisted index sống sót qua restart (test warmup từ cache), invalidates đúng khi file đổi.
+
+## Phase 8 — P5 Lint trên API mới + P6 Cutover
+
+P5: engine + 15 rules port lên `resolve/`; bảng map rule ↔ stock diagnostic code
+trong registry sinh ra; Tier A theo stock, Tier B giữ warning layer; giữ CLI
+`fclint` contract + baseline; quick-fix `no-unused-imports` qua core edits.
+
+P6: đổi `bin/` và extension sang import `src-v2`, cập nhật build-extension
+(`CORE_FILES`), chuyển test v2 thành suite chính, **xoá `src/` v1 trong cùng
+commit cutover**; rebrand nhãn hiển thị "v5" → mới (giữ nguyên command IDs).
+
+Acceptance:
+
+- [ ] Lint/checker tests xanh trên rules port; mỗi Tier A có stock code hoặc ghi JS-only.
+- [ ] Extension host tests + CLI e2e xanh trên core mới; mọi provider/command từ step 0 không regression.
+- [ ] Sau cutover repo chỉ còn một cây runtime duy nhất (`src/` = bản v2), không dual-path.
+
+## Phase 9 — P7 Release v2.0.0 + sync về PVZ
 
 Việc: hoàn tất Evidence trong `docs/GRAMMAR.md` cho mọi section đã claim;
-regen config artifacts; sửa badge/version drift trong README; full verify;
-tag `v2.0.0` + GitHub release (.vsix) ở formatter repo; `git subtree pull
+CHANGELOG mục v2.0.0; README/badge đúng version; full verify; tag `v2.0.0` +
+GitHub release (.vsix) ở formatter repo; `git subtree pull
 --prefix=tools/fc-format formatter main --squash` về PVZ.
 
 Acceptance:
 
-- [ ] Full suite xanh trong formatter clone (`node scripts/test.mjs` hoặc lệnh đã verify lúc chạy).
+- [ ] Full suite xanh trong clone formatter bằng lệnh đã verify lúc chạy.
 - [ ] Config artifacts khớp `OPTIONS` (gen + check sạch).
 - [ ] Benchmark printer không regress >5% nếu không ghi lý do trong commit.
 - [ ] Tag `v2.0.0` trên GitHub; cây PVZ sau pull khớp formatter@`v2.0.0` (diff bỏ qua CRLF rỗng).
-- [ ] CHANGELOG có mục v2.0.0; README badge đúng version hiện hành.
