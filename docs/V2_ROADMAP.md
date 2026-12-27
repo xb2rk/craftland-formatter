@@ -177,9 +177,16 @@ cho completion trên code dở.
 
 Acceptance:
 
-- [ ] Matrix P0 (§6.3, §7.10, §10.2, §11) + các § còn lại xanh so với oracle.
-- [ ] Corpus PVZ 324/324 parse được; StdLibrary.fcc 1.12.0 hết lỗi default-param.
-- [ ] Parse diagnostics có code/span; input hỏng không crash, không cây printable.
+- [x] Matrix P0 (§6.3, §7.10, §10.2, §11) + các § còn lại xanh so với oracle — commit `ece17e7`.
+      Hai delta oracle thắng GRAMMAR text đã khóa bằng probe: statement mở đầu bằng `(`
+      bị reject; composite literal trong condition được chấp nhận (phân biệt caller
+      bằng type-head + tín hiệu sau dấu đóng, loại trừ member/cast).
+- [x] Corpus PVZ 324/324 parse được (thêm library của extension: tổng 372 file, 0 diagnostics);
+      StdLibrary.fcc 1.12.0 hết lỗi default-param.
+- [x] Parse diagnostics có code/span từ registry đóng (`syntax/diagnostics.mjs`);
+      strict không trả cây khi lỗi; tolerant (T1) trả cây một phần cho completion/indexer;
+      adversarial battery + mutation fuzz không crash. Lỗi treo OOM ban đầu
+      (zero-consume expression) đã có regression test khoá.
 
 ## Phase 6 — P3 Format engine trên AST mới
 
