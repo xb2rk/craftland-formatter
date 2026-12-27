@@ -86,10 +86,23 @@ fixtures, gom version string về baseline.
 
 Acceptance:
 
-- [ ] `version`/`sha256`/`parserRuleCount` trong baseline khớp bundle 1.12.0 đã kiểm chứng; ruleNames có `switchStmt`/`switchClause`.
-- [ ] `node scripts/probe-grammar.mjs` (hoặc lệnh probe tương đương đã verify) pass.
-- [ ] Grep trong `src/` không còn chuỗi version grammar hardcode ngoài baseline/lexicon generated.
-- [ ] Grammar-related tests xanh trước khi sửa syntax.
+- [x] `version`/`sha256`/`parserRuleCount` trong baseline khớp bundle 1.12.0 đã kiểm chứng
+      (`ff9fb976...17926`, 126 rules; `switchStmt`@71, `switchClause`@72 — chèn giữa
+      nên rule-families + rare-fixture indices sau 70 lệch +2). Commit `008b42b`.
+- [x] `node scripts/probe-grammar.mjs --corpus <PVZ Assets\Scripts>` pass (exit 0):
+      corpus 324/324 accepted, rare fixtures 4/4, families phủ đúng 1 lần mọi index.
+      Lexicon regen: chỉ thêm keyword `default` (59→60), punctuation không đổi.
+      Oracle entry module `8762` khớp nguyên vẹn trên bundle 1.12.0 (load live OK).
+- [x] Grep `1.11` trong `src/` = 0 match (message lexer/parser generic hoá; indexer
+      quét thư mục extension đã cài mới nhất thay vì hardcode 1.11.1/1.11.0;
+      header lexicon generated suy từ `baseline.version`).
+- [x] Grammar tests: `grammar-oracle`/`grammar-matrix`/`grammar-parity` xanh;
+      `syntax.test` corpus còn 1 đỏ đúng bản chất Phase 4a (parser chưa đọc
+      default-param `a int = 255` trong StdLibrary.fcc 1.12.0 dòng 5827).
+      Full suite trong clone: 306 tests, 287 pass, 19 fail, 0 skipped (trước Phase 2:
+      119 pass/183 fail) — 19 fail gồm 15 phụ thuộc đường dẫn corpus Assets theo vị
+      trí repo, 2 do default-param ở trên, 1 `schema.json` stale có sẵn,
+      1 extension-build đếm file 45≠36 do inventory docs tăng từ Phase 1.
 
 ## Phase 3 — Lấp test matrix P0 (đỏ trước)
 
