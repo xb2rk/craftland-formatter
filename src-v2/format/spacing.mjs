@@ -105,8 +105,11 @@ export function separator(source, style, previous, current, owner, beforePreviou
     return PAREN_LEFT_SIGNS.has(left) ? emptyText : spaceText;
   }
 
+  // FuncType is a type, not a call group: `callback func(...)`,
+  // `Name: func(...)` take a space before it, never a glue.
   if (current.node && GROUP_KINDS.has(current.node.kind) &&
-      current.node.kind !== "Decorator" && !GROUP_LEFT_EXCLUSIONS.has(left)) {
+      current.node.kind !== "Decorator" && current.node.kind !== "FuncType" &&
+      !GROUP_LEFT_EXCLUSIONS.has(left)) {
     return emptyText;
   }
 

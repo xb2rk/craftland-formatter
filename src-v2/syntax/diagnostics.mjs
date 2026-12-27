@@ -54,6 +54,8 @@ export const PARSE_DIAGNOSTIC_CODES = Object.freeze({
   MissingImport: "missing-import",
   ExpectedStructField: "expected-struct-field",
   InvalidLocalizedString: "invalid-localized-string",
+  InvalidDecorator: "invalid-decorator",
+  InvalidTypeArguments: "invalid-type-arguments",
   ExpectedTrailingComma: "expected-trailing-comma",
   UnexpectedTrailingComma: "unexpected-trailing-comma",
   ExpectedClosingParenHug: "expected-closing-paren-hug",

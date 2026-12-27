@@ -45,6 +45,10 @@ const ASSIGN_OPS = new Set([
 const PREFIX_OPS = new Set(["!", "~", "-", "+"]);
 const VECTOR_HEADS = new Set(["Vector2", "Vector3", "Quaternion"]);
 const GENERIC_TYPE_HEADS = new Set(["List", "Map", "entity"]);
+/** Exact type-argument counts for generic heads (GRAMMAR §9.2, oracle-pinned). */
+const TYPE_ARGUMENT_COUNTS = new Map([["List", 1], ["Map", 2], ["entity", 1]]);
+/** Decorator heads that are bare names: `[readonly]`, `[bridging]`, `[custom]` (GRAMMAR §4.1). */
+const SINGLE_NAME_DECORATOR_KINDS = new Set(["IDENTIFIER", "READONLY", "BRIDGING"]);
 const STATEMENT_KEYWORDS = new Set([
   "for", "if", "while", "switch", "var", "return", "break", "continue",
 ]);
@@ -214,7 +218,7 @@ class Parser {
 
   /** @param {import("../lex/tokens.mjs").Token | null} token */
   startsType(token) {
-    return token !== null && (TYPE_KINDS.has(token.kind) || token.text === "func");
+    return token != null && (TYPE_KINDS.has(token.kind) || token.text === "func");
   }
 
   isAnonymousFunctionStart() {
@@ -292,6 +296,7 @@ class Parser {
 
   parseDecorator() {
     const open = this.take();
+    const interiorStart = this.stream.index;
     let depth = 1;
     while (!this.done()) {
       const token = this.current();
@@ -300,12 +305,128 @@ class Parser {
         depth -= 1;
         if (depth === 0) {
           const close = this.take();
+          const interior = this.stream.tokens.slice(interiorStart, this.stream.index - 1);
+          this.validateDecoratorShape(interior, open);
           return createNode(N.Decorator, open.start, close.end, []);
         }
       }
       this.take();
     }
     return this.fail(C.UnterminatedDelimited, "Unterminated decorator.", open);
+  }
+
+  /**
+   * Decorator argument shapes (GRAMMAR §4.1, oracle-pinned): bare-name
+   * decorators take no arguments; `[accept …]`/`[combine …]` take a
+   * comma-separated type list; `[element …]` takes exactly one type.
+   * @param {readonly import("../lex/tokens.mjs").Token[]} tokens Interior tokens.
+   * @param {import("../lex/tokens.mjs").Token} open
+   */
+  validateDecoratorShape(tokens, open) {
+    const head = tokens[0];
+    if (!head) this.fail(C.InvalidDecorator, "Decorator requires a name.", open);
+    if (SINGLE_NAME_DECORATOR_KINDS.has(head.kind)) {
+      if (tokens.length !== 1) {
+        this.fail(C.InvalidDecorator, "This decorator takes no arguments.", tokens[1]);
+      }
+      return;
+    }
+    if (head.kind === "ACCEPT" || head.kind === "ELEMENT" || head.kind === "COMBINE") {
+      let index = this.readTypeTokens(tokens, 1);
+      while (head.kind !== "ELEMENT" && tokens[index]?.text === ",") {
+        index = this.readTypeTokens(tokens, index + 1);
+      }
+      if (index !== tokens.length) {
+        this.fail(C.InvalidDecorator, "Unexpected decorator argument.", tokens[index]);
+      }
+      return;
+    }
+    this.fail(C.InvalidDecorator, "Expected a decorator name.", head);
+  }
+
+  /**
+   * Consume one type over a token array (decorator arguments); returns the
+   * index just past it. Generic arity follows TYPE_ARGUMENT_COUNTS.
+   * @param {readonly import("../lex/tokens.mjs").Token[]} tokens
+   * @param {number} index
+   * @returns {number}
+   */
+  readTypeTokens(tokens, index) {
+    const first = tokens[index];
+    if (!this.startsType(first)) {
+      this.fail(C.ExpectedIdentifier, "Expected a type in a decorator argument.", first ?? tokens.at(-1) ?? null);
+    }
+    let name = first.text;
+    index += 1;
+    while (tokens[index]?.text === "." && this.startsType(tokens[index + 1]) && tokens[index + 1].text !== "func") {
+      name = tokens[index + 1].text;
+      index += 2;
+    }
+    if (name === "func") {
+      if (tokens[index]?.text !== "(") {
+        this.fail(C.ExpectedToken, "Function types require a parameter list.", tokens[index] ?? first);
+      }
+      let depth = 0;
+      while (index < tokens.length) {
+        const text = tokens[index].text;
+        index += 1;
+        if (text === "(" || text === "[" || text === "{") depth += 1;
+        else if (text === ")" || text === "]" || text === "}") {
+          depth -= 1;
+          if (depth === 0) break;
+        }
+      }
+      if (this.startsType(tokens[index])) index = this.readTypeTokens(tokens, index);
+      return index;
+    }
+    const expected = TYPE_ARGUMENT_COUNTS.get(name);
+    if (expected !== undefined) {
+      if (tokens[index]?.text !== "<") {
+        if (name === "entity") return index;
+        this.fail(C.InvalidTypeArguments, `'${name}' requires type arguments.`, tokens[index] ?? first);
+      }
+      index += 1;
+      if (tokens[index]?.text === ">") {
+        this.fail(C.InvalidTypeArguments, `'${name}' requires ${expected} type argument(s).`, tokens[index]);
+      }
+      let count = 0;
+      for (;;) {
+        index = this.readTypeTokens(tokens, index);
+        count += 1;
+        if (tokens[index]?.text === ",") { index += 1; continue; }
+        break;
+      }
+      if (tokens[index]?.text !== ">") {
+        this.fail(C.InvalidTypeArguments, `Expected '>' to close '${name}' type arguments.`, tokens[index] ?? first);
+      }
+      const close = tokens[index];
+      index += 1;
+      if (count !== expected) {
+        this.fail(C.InvalidTypeArguments, `'${name}' requires exactly ${expected} type argument(s) but got ${count}.`, close);
+      }
+      return index;
+    }
+    if (tokens[index]?.text === "<") {
+      this.fail(C.InvalidTypeArguments, `Type arguments are not allowed on '${name}'; only List, Map and entity are generic.`, tokens[index]);
+    }
+    return index;
+  }
+
+  /**
+   * Placement: a decorator head kind is only allowed on the declaration
+   * families its GRAMMAR §4.1 wrapper targets (oracle parity matrix).
+   * @param {import("./ast.mjs").SyntaxNode[]} decorators
+   * @param {readonly string[]} allowed Decorator head token kinds.
+   */
+  validateDecoratorPlacement(decorators, allowed) {
+    for (const decorator of decorators) {
+      const head = this.stream.tokens.find(
+        (token) => token.start >= decorator.start && token.end <= decorator.end && token.text !== "[",
+      );
+      if (!head || !allowed.includes(head.kind)) {
+        this.fail(C.MisplacedDecorator, "Decorator is not allowed on this declaration.", head ?? decorator);
+      }
+    }
   }
 
   parseImport() {
@@ -340,6 +461,7 @@ class Parser {
   // ---- graph declarations (GRAMMAR §4.9, §5) ----------------------------
 
   parseGraphDecl(decorators) {
+    this.validateDecoratorPlacement(decorators, ["IDENTIFIER"]);
     const declStart = decorators[0]?.start ?? this.current().start;
     // Graph files require at least one import (oracle graphFile shape).
     if (!this.seenImport) {
@@ -374,6 +496,7 @@ class Parser {
           if (decorators.length) this.fail(C.MisplacedDecorator, "Decorators cannot precede an event listener.", decorators[0]);
           members.push(this.parseEvent([], { listener: true }));
         } else {
+          this.validateDecoratorPlacement(decorators, ["READONLY", "IDENTIFIER"]);
           members.push(this.parseFieldLike(decorators));
         }
       } catch (error) {
@@ -387,6 +510,7 @@ class Parser {
   }
 
   parseDeclareGraph(decorators) {
+    this.validateDecoratorPlacement(decorators, ["IDENTIFIER"]);
     const declStart = decorators[0]?.start ?? this.current().start;
     this.take(); // declare
     if (this.at("static")) this.take();
@@ -403,6 +527,7 @@ class Parser {
         if (this.at("func") || this.at("async")) {
           members.push(this.parseFunction(memberDecorators, { declareGraph: true }));
         } else {
+          this.validateDecoratorPlacement(memberDecorators, ["READONLY", "IDENTIFIER"]);
           members.push(this.parseFieldLike(memberDecorators));
         }
       } catch (error) {
@@ -446,6 +571,7 @@ class Parser {
   // ---- header declarations (GRAMMAR §4.2–§4.8) --------------------------
 
   parseDefine(decorators) {
+    this.validateDecoratorPlacement(decorators, ["ACCEPT", "IDENTIFIER"]);
     const start = decorators[0]?.start ?? this.current().start;
     this.take(); // define
     const nameToken = this.expectName(C.ExpectedIdentifier, "Expected a type name after 'define'.");
@@ -463,6 +589,7 @@ class Parser {
   }
 
   parseAlias(decorators) {
+    this.validateDecoratorPlacement(decorators, ["IDENTIFIER"]);
     const start = decorators[0]?.start ?? this.current().start;
     this.take(); // alias
     this.expectName(C.ExpectedIdentifier, "Expected an alias name.");
@@ -476,6 +603,7 @@ class Parser {
   }
 
   parseEnum(decorators) {
+    this.validateDecoratorPlacement(decorators, ["ACCEPT", "ELEMENT", "IDENTIFIER"]);
     const start = decorators[0]?.start ?? this.current().start;
     this.take(); // enum
     this.expectName(C.ExpectedIdentifier, "Expected an enum name.");
@@ -486,6 +614,7 @@ class Parser {
         if (this.at(",")) { this.take(); continue; }
         const memberDecorators = this.parseDecorators();
         if (this.at("}")) break;
+        this.validateDecoratorPlacement(memberDecorators, ["IDENTIFIER"]);
         const memberStart = memberDecorators[0]?.start ?? this.current()?.start ?? this.source.length;
         this.expectName(C.ExpectedMemberName, "Expected an enum member name.");
         const children = [...memberDecorators];
@@ -507,6 +636,10 @@ class Parser {
   }
 
   parseTupleOrComponent(decorators, nodeKind) {
+    // Tuples take no decorators at all (oracle); components take the
+    // bridging/combine/custom family (GRAMMAR §4.5–§4.6).
+    this.validateDecoratorPlacement(decorators,
+      nodeKind === N.Tuple ? [] : ["BRIDGING", "COMBINE", "IDENTIFIER"]);
     const start = decorators[0]?.start ?? this.current().start;
     this.take(); // tuple | component
     this.expectName(C.ExpectedIdentifier, "Expected a declaration name.");
@@ -518,8 +651,10 @@ class Parser {
         if (this.at("}")) break;
         const head = this.current()?.text;
         if (head === "func" || head === "async") {
+          if (memberDecorators.length) this.fail(C.MisplacedDecorator, "Decorators cannot precede a function member here.", memberDecorators[0]);
           members.push(this.parseFunction(memberDecorators, {}));
         } else if (head === "event") {
+          if (memberDecorators.length) this.fail(C.MisplacedDecorator, "Decorators cannot precede an event member here.", memberDecorators[0]);
           members.push(this.parseEvent(memberDecorators, {}));
         } else if (head === "component") {
           members.push(this.parseTupleOrComponent(memberDecorators, N.Component));
@@ -528,6 +663,8 @@ class Parser {
         } else if (head === "enum") {
           members.push(this.parseEnum(memberDecorators));
         } else {
+          this.validateDecoratorPlacement(memberDecorators,
+            nodeKind === N.Tuple ? [] : ["READONLY", "IDENTIFIER"]);
           members.push(this.parseFieldLike(memberDecorators));
         }
       } catch (error) {
@@ -712,19 +849,22 @@ class Parser {
       if (!GENERIC_TYPE_HEADS.has(lastSegment)) {
         this.fail(C.ExpectedToken, `Type arguments are not allowed on '${lastSegment}'; only List, Map and entity are generic.`, this.current());
       }
-      const args = this.parseTypeArguments();
+      const args = this.parseTypeArguments(lastSegment);
       children.push(args);
       end = args.end;
+    } else if (lastSegment === "List" || lastSegment === "Map") {
+      this.fail(C.InvalidTypeArguments, `'${lastSegment}' requires type arguments.`, first);
     }
     return createNode(N.TypeRef, first.start, end, children);
   }
 
-  parseTypeArguments() {
+  /** @param {string} headName Generic head (`List`/`Map`/`entity`) for arity. */
+  parseTypeArguments(headName) {
     const open = this.take(); // <
     const types = [];
     if (this.at(">")) {
       const close = this.take();
-      return createNode(N.TypeArguments, open.start, close.end, types);
+      this.fail(C.InvalidTypeArguments, `'${headName}' requires ${TYPE_ARGUMENT_COUNTS.get(headName)} type argument(s).`, close);
     }
     for (;;) {
       types.push(this.parseDomainType());
@@ -737,6 +877,10 @@ class Parser {
       this.fail(C.ExpectedToken, "Expected ',' or '>' in type arguments.");
     }
     const close = this.take();
+    const expected = TYPE_ARGUMENT_COUNTS.get(headName);
+    if (types.length !== expected) {
+      this.fail(C.InvalidTypeArguments, `'${headName}' requires exactly ${expected} type argument(s) but got ${types.length}.`, close);
+    }
     return createNode(N.TypeArguments, open.start, close.end, types);
   }
 
@@ -1267,14 +1411,97 @@ class Parser {
    * @param {import("../lex/tokens.mjs").Token} open
    * @param {import("../lex/tokens.mjs").Token} close
    */
-  validateBraceGroup(kind, head, interior, open, close) {
+  /**
+   * Index of `text` at bracket depth 0 within one item's tokens, or -1.
+   * @param {readonly import("../lex/tokens.mjs").Token[]} item @param {string} text
+   */
+  topLevelIndexOf(item, text) {
+    let depth = 0;
+    for (let i = 0; i < item.length; i += 1) {
+      const token = item[i];
+      if (token.text === "(" || token.text === "[" || token.text === "{") depth += 1;
+      else if (token.text === ")" || token.text === "]" || token.text === "}") depth -= 1;
+      else if (depth === 0 && token.text === text) return i;
+    }
+    return -1;
+  }
+
+  /**
+   * Whether a braced token run `{...}` (spanning the whole item) is a
+   * positional list shape: no top-level `:` entry separator inside.
+   * @param {readonly import("../lex/tokens.mjs").Token[]} item
+   */
+  isPositionalBraceItem(item) {
+    if (item.length < 2 || item[0].text !== "{" || item.at(-1).text !== "}") return false;
+    let depth = 0;
+    for (let i = 0; i < item.length; i += 1) {
+      const token = item[i];
+      if (token.text === "{") depth += 1;
+      else if (token.text === "}") {
+        depth -= 1;
+        if (depth === 0 && i !== item.length - 1) return false;
+      }
+    }
+    if (depth !== 0) return false;
+    return this.splitTopLevelItems(item.slice(1, -1))
+      .every((row) => this.topLevelIndexOf(row, ":") < 0);
+  }
+
+  validateBraceGroup(kind, head, interior, open, close, collectionHead = null) {
     if (kind === N.LocalizedString || head?.text === "LocString") {
       const items = this.splitTopLevelItems(interior);
-      // Corpus/oracle form: LocString{key, {args}} or LocString{key, List<T>{...}}.
-      const valid = items.length === 2 && items[0].length > 0 &&
-        items[1].some((token) => token.text === "{");
+      // Oracle form: LocString{key, {args}} or LocString{key, List<T>{...}},
+      // and the argument collection must be a positional list (never a map).
+      let valid = items.length === 2 && items[0].length > 0;
+      if (valid) {
+        const args = items[1];
+        const bareList = this.isPositionalBraceItem(args);
+        let typedList = false;
+        if (!bareList && args.length > 2 && args[0].text === "List" && args[1].text === "<") {
+          let angleDepth = 0;
+          let closeIndex = -1;
+          for (let i = 1; i < args.length; i += 1) {
+            if (args[i].text === "<") angleDepth += 1;
+            else if (args[i].text === ">") {
+              angleDepth -= 1;
+              if (angleDepth === 0) { closeIndex = i; break; }
+            }
+          }
+          const inner = closeIndex > 1 ? args.slice(2, closeIndex) : [];
+          const argCount = this.splitTopLevelItems(inner).filter((row) => row.length > 0).length;
+          typedList = closeIndex > 1 && argCount === 1 &&
+            this.isPositionalBraceItem(args.slice(closeIndex + 1));
+        }
+        valid = bareList || typedList;
+      }
       if (!valid) {
-        this.fail(C.InvalidLocalizedString, "Localized string literals require the form LocString{key, {args}}.", close);
+        this.fail(C.InvalidLocalizedString, "Localized string literals require the form LocString{key, {args}} with a positional argument list.", close);
+      }
+      return;
+    }
+    // Generic constructors: List/Map composites need complete type
+    // arguments and entries matching the constructor shape (oracle).
+    if (collectionHead && (collectionHead.token?.text === "List" || collectionHead.token?.text === "Map")) {
+      const name = collectionHead.token.text;
+      if (!collectionHead.angleArgs) {
+        this.fail(C.InvalidTypeArguments, `'${name}' collection literals require type arguments, e.g. ${name}<T>{...}.`, collectionHead.token);
+      }
+      const argCount = this.splitTopLevelItems(collectionHead.angleArgs)
+        .filter((row) => row.length > 0).length;
+      const expected = TYPE_ARGUMENT_COUNTS.get(name);
+      if (argCount !== expected) {
+        this.fail(C.InvalidTypeArguments, `'${name}' requires exactly ${expected} type argument(s) but got ${argCount}.`, open);
+      }
+      for (const row of this.splitTopLevelItems(interior)) {
+        if (row.length === 0) continue;
+        const colon = this.topLevelIndexOf(row, ":");
+        const assignment = this.topLevelIndexOf(row, "=");
+        const bad = name === "Map"
+          ? colon <= 0 || colon === row.length - 1
+          : colon >= 0 || assignment >= 0;
+        if (bad) {
+          this.fail(C.ExpectedStructField, `${name} collection entry does not match its constructor.`, row[0] ?? open);
+        }
       }
       return;
     }
@@ -1289,6 +1516,49 @@ class Parser {
           item[0] ?? open,
         );
       }
+    }
+  }
+
+  /**
+   * Constructor token for the `{` at `openIndex`: the name token itself, or
+   * (for `Name<...>{...}`) the name before the matching `<` plus the angle
+   * interior tokens. @param {number} openIndex Index of `{` in the stream.
+   */
+  collectionHead(openIndex) {
+    const tokens = this.stream.tokens;
+    let i = openIndex - 1;
+    if (tokens[i]?.text !== ">") return { token: tokens[i] ?? null, angleArgs: null };
+    const gtIndex = i;
+    let depth = 0;
+    while (i >= 0) {
+      if (tokens[i].text === ">") depth += 1;
+      else if (tokens[i].text === "<") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+      i -= 1;
+    }
+    if (i < 0) return { token: null, angleArgs: null };
+    return { token: tokens[i - 1] ?? null, angleArgs: tokens.slice(i + 1, gtIndex) };
+  }
+
+  /**
+   * Arity check for a TypeArguments group consumed from an expression
+   * (`as List<object>`, `entity<Player>` targets): the head is the token
+   * before `<`; List/entity take 1 argument, Map takes 2 (GRAMMAR §9.2).
+   * @param {number} interiorStart Stream index just past `<`.
+   */
+  validateTypeArgumentCounts(interiorStart) {
+    const tokens = this.stream.tokens;
+    const head = tokens[interiorStart - 2];
+    const expected = head ? TYPE_ARGUMENT_COUNTS.get(head.text) : undefined;
+    if (expected === undefined) return;
+    const interior = tokens.slice(interiorStart, this.stream.index - 1);
+    const count = this.splitTopLevelItems(interior).filter((row) => row.length > 0).length;
+    if (count !== expected) {
+      this.fail(C.InvalidTypeArguments,
+        `'${head.text}' requires exactly ${expected} type argument(s) but got ${count}.`,
+        tokens[this.stream.index - 1] ?? head);
     }
   }
 
@@ -1332,6 +1602,14 @@ class Parser {
         prevToken = this.previous();
         continue;
       }
+      if (token.text === "<" && this.looksLikeTypeArguments(prevToken)) {
+        // Mirror readExpression: generics inside delimited groups are real
+        // TypeArguments nodes (printer glue + arity validation), never raw
+        // operator tokens.
+        children.push(this.parseDelimitedGroup(N.TypeArguments, "value"));
+        prevToken = this.previous();
+        continue;
+      }
       if (token.text === "(" || token.text === "[" || token.text === "{") {
         // Nested call classification mirrors readExpression: a '(' after a
         // non-barrier token is a call, not grouping (printer glues it).
@@ -1353,7 +1631,11 @@ class Parser {
     if (this.done()) this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
     const close = this.take();
     if (open.text === "{") {
-      this.validateBraceGroup(kind, head, this.stream.tokens.slice(interiorStart, this.stream.index - 1), open, close);
+      this.validateBraceGroup(kind, head, this.stream.tokens.slice(interiorStart, this.stream.index - 1),
+        open, close, this.collectionHead(interiorStart - 1));
+    }
+    if (kind === N.TypeArguments && open.text === "<") {
+      this.validateTypeArgumentCounts(interiorStart);
     }
     const beforeClose = this.stream.tokens[this.stream.index - 2] ?? null;
     const hasTrailingComma = beforeClose?.text === ",";

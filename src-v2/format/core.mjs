@@ -356,11 +356,13 @@ export class PrinterContext {
         const before = this.printSequence(entryParts.slice(0, eqIndex), entry.node.kind);
         return { entry, entryParts, eqIndex, width: flatWidthOf(before) };
       });
-      const widths = measured.map((m) => m.width).filter((w) => w !== null);
+      // Entries whose before-'=' part contains a hardline (e.g. a decorator
+      // line) measure Infinity and never participate in alignment.
+      const widths = measured.map((m) => m.width).filter((w) => w !== null && Number.isFinite(w));
       if (widths.length >= 2) {
         const max = Math.max(...widths);
         for (const m of measured) {
-          if (m.width === null) continue;
+          if (m.width === null || !Number.isFinite(m.width)) continue;
           const pad = " ".repeat(max - m.width + 1);
           result.set(m.entry, concat(
             this.printSequence(m.entryParts.slice(0, m.eqIndex), m.entry.node.kind),
@@ -508,7 +510,10 @@ export class PrinterContext {
         p.type === "token" && (p.text === ":" || p.text === "="));
       if (sepIndex < 0) return null;
       const keyDoc = group(this.printParts(itemParts.slice(0, sepIndex), kind), "never");
-      return { sepIndex, sepText: itemParts[sepIndex].text, width: flatWidthOf(keyDoc), keyDoc };
+      const width = flatWidthOf(keyDoc);
+      return Number.isFinite(width)
+        ? { sepIndex, sepText: itemParts[sepIndex].text, width, keyDoc }
+        : null;
     });
     const widths = measured.filter(Boolean).map((m) => m.width);
     if (widths.length < 2) return null;
