@@ -155,9 +155,12 @@ fs/env/child_process, chiều import một hướng) và facade `src-v2/index.mj
 
 Acceptance:
 
-- [ ] Lex tests trong `tests-v2/`: token boundaries khớp oracle trên fixture mẫu (gồm `switch`/`case`/`default`, raw string, comment, BOM diagnostic).
-- [ ] Config parity: `OPTIONS`/defaults của v2 khớp v1 từng entry; `gen-config-artifacts --check` sạch.
-- [ ] Arch-guard xanh; `node --test tests-v2/...` (script `test:v2`) xanh.
+- [x] Lex tests trong `tests-v2/`: token boundaries khớp oracle trên fixture mẫu (gồm `switch`/`case`/`default`, raw string, comment, BOM diagnostic). Commit `1f78941`.
+- [x] Config parity: `OPTIONS`/defaults của v2 khớp v1 từng entry (24 options, deepEqual);
+      `gen-config-artifacts --check` sạch — đồng thời sửa so sánh EOL-insensitive trong
+      `--check` (checkout CRLF bị báo stale giả), test schema-sync của v1 chuyển xanh.
+- [x] Arch-guard xanh (pure packages cấm fs/env/child_process, import một hướng);
+      `npm run test:v2`: 16 tests, 16 pass, 0 fail.
 
 ## Phase 5 — P2 Parser: AST đầy đủ theo GRAMMAR §3–§11
 
