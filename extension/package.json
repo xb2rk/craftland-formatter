@@ -2,7 +2,7 @@
   "name": "fc-format-v5-vscode",
   "displayName": "Free Fire Craftland Code Formatter",
   "description": "Official-grade code formatter, static linter, and range-formatting engine for Free Fire Craftland (.fcg, .fcc).",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "publisher": "craftland-community",
   "icon": "resources/icon.png",
   "galleryBanner": {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0
+
+Clean-room rewrite of the formatter core (the v1 tree was deleted at cutover; there is now exactly one runtime tree under `src/`). Published contracts are unchanged: CLI flags and modes, the `.fcfmt.json` format and its precedence, VSCode settings/command IDs, and the `fclint` baseline format all keep working. Requires Node >= 20.
+
+- **Grammar baseline 1.12.0** (126 parser rules, pinned in `grammar/baseline.json`): `switch`/`case`/`default` statements and default parameter values (`= basicLit`) are now parsed, formatted and indexed. The grammar-parity matrix passes 52/52 against the stock 1.12.0 parser oracle.
+- **New pure core packages** (`src/`): `lex` (lossless lexer), `syntax` (typed AST + strict/tolerant recursive-descent parser), `resolve` (one shared scope/import/foundational graph for lint, symbols, completion and graphify), `format` (Doc-IR printer with self-check reparse + token identity), `config` (one `OPTIONS` registry generating CLI flags, JSON schema, VSCode settings and the reference page), `symbols` (incremental `WorkspaceIndex` with persisted snapshots; Ctrl+T, completion, definition, signature help, folding and links as DTO APIs with `AbortSignal` cancellation), `lint` (15 rules on the resolve graph; Tier A rules carry stock diagnostic codes in the generated registry), `graphify`, and a `service/` IO layer behind thin CLI and VSCode adapters.
+- **Parser oracle contracts**: isolated-close/trailing-comma rules per group kind (bare calls/collections vs value calls/grouping/indexes/type arguments/signatures), leading-continuation rejection, statement-start restrictions, decorator shape + per-target placement, exact generic arity (`List`/`Map`/`entity`), strict `LocString{key, {args}}` argument shape, and per-item operator validation inside delimited groups.
+- **Formatting**: flat-safe collection alignment (`ifBreak` padding), declaration name/type/value column alignment split on blank lines, commented-collection row/footer layout, EOL-preserve by majority vote, and verbatim protection for multiline literals and preserve-mode groups.
+- **Extension overhaul**: the host is split into modules (config bridge, diagnostics, commands, providers, edits); VSCode settings are generated from `OPTIONS` (fixing drift such as the missing `preserve` enum value); workspace-symbol cancellation bridges to a real `AbortSignal`; the index restores from a persisted snapshot on activation and reindexes debounced on external file changes; status bar + output channel surface index state. Display labels dropped the internal "v5" name (command/setting IDs unchanged).
+- **Verification**: 395 tests green including the 324-file PVZ corpus (parse + format idempotence + index), oracle parity suites, and real VS Code extension-host runs (dev and installed-VSIX modes). Generated artifacts (`schema.json`, config types/reference, lexicon, lint registry, extension settings) are byte-checked in the suite.
+
 ## 1.5.0
 
 - **Linter & Static Analysis Accuracy**:

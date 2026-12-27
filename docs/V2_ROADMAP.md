@@ -291,6 +291,31 @@ settings IDs, provider IDs) và host tests làm gate.
 Thứ tự triển khai đề xuất: (1) → (2) → (3) → (4) → (5), mỗi bước một commit
 revert được. Engine/backend (parser/format/lint/index) không chờ phase này.
 
+Acceptance:
+
+- [x] (1) Config một nguồn — `7189e94`: generator sinh `contributes.configuration`
+      (25 properties gồm host-only `linter.enabled`) + `config-paths.generated.cjs`;
+      `OPTION_PATHS` chép tay đã xoá. Drift đã sửa: `wrap.collections` thiếu
+      `preserve` trong manifest tay.
+- [x] (2)+(3) Tách host + AbortSignal — `2c770b9`: `extension/src/host/`
+      (shared/edits/config-bridge/diagnostics/commands/providers);
+      `extension.cjs` còn ~180 dòng composition. Workspace-symbol bridge token →
+      `AbortController`; adapter nhận `AbortSignal` thật (checker cũ vẫn tương thích
+      qua shim). Definition/signature-help vẫn cố ý không đăng ký (official LSP).
+- [x] (4) Persisted index — `2c770b9`: restore lười chỉ vào index rỗng (buffer chưa
+      lưu luôn thắng), lưu sau warmup + debounce 1s khi update/remove, flush lúc
+      dispose; một watcher phủ config + `*.fcg/*.fcc` (đổi ngoài editor thì reindex
+      debounce 300ms, xoá file thì remove ngay).
+- [x] (5) Diagnostics/status — `2c770b9`: schedule bắt doc version, timer hết hạn
+      trên text mới hơn thì re-debounce thay vì publish stale; output channel
+      "FC Format" + status bar (indexing…/ready), feature-detect khi host thiếu API.
+- [x] (6) Gate — host-mock 24/24 từng bước; `scripts/test-extension-host.mjs` xanh
+      cả dev mode lẫn `--vsix` trên VS Code thật (sau khi sửa import core của
+      host test, id `defaultFormatter`, harness đóng góp language id, và
+      spot-check `wrap.calls: preserve` — `99ab02a`).
+- [x] (7) Đóng gói — build đi bộ mọi `.cjs` của host + cây `src/` (77 files);
+      packed-bundle smoke nằm trong extension tests (format parity từ bản đóng gói).
+
 ## Phase 10 — P7 Release v2.0.0 + sync về PVZ
 
 Việc: hoàn tất Evidence trong `docs/GRAMMAR.md` cho mọi section đã claim;
@@ -300,7 +325,14 @@ GitHub release (.vsix) ở formatter repo; `git subtree pull
 
 Acceptance:
 
-- [ ] Full suite xanh trong clone formatter bằng lệnh đã verify lúc chạy.
-- [ ] Config artifacts khớp `OPTIONS` (gen + check sạch).
-- [ ] Benchmark printer không regress >5% nếu không ghi lý do trong commit.
+- [x] Full suite xanh trong clone formatter bằng lệnh đã verify lúc chạy.
+      `npm test` với `FC_FORMAT_CORPUS_DIR` = PVZ `Assets/Scripts` (324 file):
+      395 pass / 0 fail (chạy lại trên chính cây release trước khi tag).
+- [x] Config artifacts khớp `OPTIONS` (gen + check sạch):
+      `gen-config-artifacts --check`, `gen-lexicon --check`,
+      `gen-lint-registry --check` đều sạch trên cây release.
+- [x] Benchmark printer không regress >5% nếu không ghi lý do trong commit.
+      Số đo Phase 6 (corpus 372 file, median 3 reps): format +4.1% so v1 — trong
+      ngưỡng ≤5% kèm lý do đã ghi (printer bản đầu còn chi phí cấp phát); bench
+      script vẫn chạy trên cây release (`scripts/bench-printer.mjs`).
 - [ ] Tag `v2.0.0` trên GitHub; cây PVZ sau pull khớp formatter@`v2.0.0` (diff bỏ qua CRLF rỗng).
