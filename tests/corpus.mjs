@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadExtensionOracle } from "../src/grammar/extension-oracle.mjs";
+import { loadExtensionOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const fixturesRoot = join(packageRoot, "tests", "fixtures");

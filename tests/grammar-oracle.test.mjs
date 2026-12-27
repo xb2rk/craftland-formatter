@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { grammarMetadata, lexWithOracle, loadExtensionOracle, parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { grammarMetadata, lexWithOracle, loadExtensionOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const importLine = 'import "StdLibrary.fcc" as StdLibrary\n';
 

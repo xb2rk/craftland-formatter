@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import test from "node:test";
 
-import { lexWithOracle, parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { lexWithOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 import { lexSource } from "../src/syntax/lexer.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
 import { hasExtensionOracle, targetCorpus } from "./corpus.mjs";

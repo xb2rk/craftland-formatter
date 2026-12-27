@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { grammarMetadata, parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { grammarMetadata, parseWithOracle } from "./lib/extension-oracle.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const defaultCorpus = join(resolve(packageRoot, "..", ".."), "Assets", "Scripts");

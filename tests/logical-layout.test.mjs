@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { formatSource } from "../src/printer.mjs";
 import { parseSource } from "../src/syntax/parser.mjs";
-import { parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const graph = (body) => 'import "StdLibrary.fcc" as StdLibrary\ngraph Demo {\n  func Run() {\n' +
   body + '\n  }\n}';

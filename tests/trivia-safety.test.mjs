@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lexWithOracle, parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { lexWithOracle, parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const base = [
   'import "StdLibrary.fcc" as StdLibrary // import note  ',

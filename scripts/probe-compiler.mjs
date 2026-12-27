@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { parseWithOracle } from "./lib/extension-oracle.mjs";
 import { formatSource } from "../src/printer.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));

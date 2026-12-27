@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { concat, group, hardline, indent, line, text, verbatim } from "../src/document.mjs";
 import { formatSource } from "../src/printer.mjs";
-import { parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 import { render } from "../src/render.mjs";
 import { targetCorpus } from "./corpus.mjs";
 

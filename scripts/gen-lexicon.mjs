@@ -6,7 +6,7 @@
  * small generated module and never loads the extension bundle.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { loadExtensionOracle } from "../src/grammar/extension-oracle.mjs";
+import { loadExtensionOracle } from "./lib/extension-oracle.mjs";
 
 const { FCGLexer, baseline, sha256 } = loadExtensionOracle();
 const keywords = {};

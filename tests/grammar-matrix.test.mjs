@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const importLine = 'import "StdLibrary.fcc" as StdLibrary\n';
 const withStatement = (statement) =>

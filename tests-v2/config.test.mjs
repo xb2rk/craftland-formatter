@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+// Legacy parity oracle only (expires at Phase 8 cutover); see lex.test.mjs.
 import { OPTIONS as V1_OPTIONS } from "../src/config-registry.mjs";
 import {
   OPTIONS,

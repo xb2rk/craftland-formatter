@@ -38,7 +38,7 @@ Quy chiếu cho agent làm việc trong `tools/fc-format`. Khi xung đột với
 - `src/document.mjs`, `src/render.mjs` — Wadler-Leijen IR + renderer.
 - `src/config.mjs`, `src/config-registry.mjs` — config resolve/registry/validation.
 - `src/lint/*` — lint engine/config/baseline/rules.
-- `src/grammar/extension-oracle.mjs` + `grammar/baseline.json` — oracle pinned theo extension bundle.
+- `scripts/lib/extension-oracle.mjs` + `grammar/baseline.json` — oracle pinned theo extension bundle (dev-only, không vào runtime).
 - `extension/src/extension.cjs` — VS Code adapter.
 - `scripts/*` — test/build/gen/probe/bench.
 - `tests/*.test.mjs`, `tests/fixtures/**` — node:test suites.

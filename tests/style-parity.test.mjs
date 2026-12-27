@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { formatSource } from "../src/printer.mjs";
-import { parseWithOracle } from "../src/grammar/extension-oracle.mjs";
+import { parseWithOracle } from "../scripts/lib/extension-oracle.mjs";
 
 const graph = body => 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n' + body + '\n  }\n}\n';
 function check(source, options, expected) {
