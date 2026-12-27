@@ -1,4 +1,4 @@
-// Generated from src/config-registry.mjs. Do not edit directly.
+// Generated from src/config/registry.mjs. Do not edit directly.
 export interface FormatterSettings {
   printWidth?: number;
   endOfLine?: "lf" | "crlf" | "preserve";

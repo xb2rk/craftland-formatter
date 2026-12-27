@@ -1,6 +1,6 @@
-# FC Formatter v5 configuration
+# FC Formatter configuration
 
-Generated from `src/config-registry.mjs`; edit the registry and regenerate this page and `schema.json` together.
+Generated from `src/config/registry.mjs`; edit the registry and regenerate this page and `schema.json` together.
 
 The project config is `.fcfmt.json` (strict JSON). Discovery starts at the formatted file and walks upward, stopping after a directory containing `.git`. `--config PATH` selects a specific config. Unknown keys, invalid values, and invalid JSON are errors.
 

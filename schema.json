@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "FC Formatter v5 project config",
+  "title": "FC Formatter project config",
   "type": "object",
   "additionalProperties": false,
   "properties": {

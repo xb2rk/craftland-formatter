@@ -5,17 +5,10 @@ const { extname } = require("node:path");
 const PREVIEW_SCHEME = "fcfmt-preview";
 const DIAGNOSTIC_DELAY_MS = 200;
 
-const OPTION_PATHS = [
-  "printWidth",
-  "indent.style", "indent.size", "indent.continuation",
-  "alignment.collections", "alignment.enums", "alignment.fields",
-  "endOfLine", "finalNewline", "lineBreaks",
-  "wrap.calls", "wrap.parameters", "wrap.collections", "wrap.conditions",
-  "spacing.operators", "spacing.assignment", "spacing.comma", "spacing.brackets",
-  "imports.sort",
-  "blankLines.maxConsecutive", "blankLines.afterImports", "blankLines.betweenMembers", "blankLines.betweenFunctions",
-  "syntax.canonicalHeaders"
-];
+// Generated from the OPTIONS registry (scripts/gen-config-artifacts.mjs);
+// the Settings UI contribution in package.json is generated from the same
+// source, so the inspected paths can never drift from the declared settings.
+const { OPTION_PATHS } = require("./config-paths.generated.cjs");
 
 function extractVsCodeSettings(vscode, document) {
   if (!vscode?.workspace?.getConfiguration) return {};

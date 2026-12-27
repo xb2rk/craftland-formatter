@@ -366,7 +366,8 @@ test("extension build copies runtime, schema and user docs without the developme
   const target = join(directory, "dist");
   const files = copyExtensionRuntime(target);
 
-  assert.equal(files.length, 70);
+  assert.equal(files.length, 71);
+  assert.equal(fs.existsSync(join(target, "config-paths.generated.cjs")), true);
   assert.equal(fs.existsSync(join(target, "core", "symbols", "extractor.mjs")), true);
   assert.equal(fs.existsSync(join(target, "core", "symbols", "query.mjs")), true);
   assert.equal(fs.existsSync(join(target, "core", "service", "extension-core.mjs")), true);

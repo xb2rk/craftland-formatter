@@ -39,11 +39,11 @@ export function listCoreFiles() {
 }
 
 /**
- * Copy extension.cjs + user docs + the walked runtime core into output.
+ * Copy the host .cjs sources + user docs + the walked runtime core into output.
  * Walking (instead of a hand-kept file list) keeps the bundle boundary
  * from going stale when packages are added or split.
  * @param {string} outputDirectory
- * @returns {string[]} relative paths written, extension.cjs first
+ * @returns {string[]} relative paths written, host sources first
  */
 export function copyExtensionRuntime(outputDirectory) {
   const output = resolve(outputDirectory);
@@ -53,7 +53,23 @@ export function copyExtensionRuntime(outputDirectory) {
   }
 
   mkdirSync(output, { recursive: true });
-  copyFileSync(join(extensionRoot, "src", "extension.cjs"), join(output, "extension.cjs"));
+  // Host sources: every .cjs under extension/src, preserving layout
+  // (extension.cjs at the bundle root, helper modules beside it).
+  const hostFiles = [];
+  const visitHost = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) visitHost(full);
+      else if (entry.name.endsWith(".cjs")) hostFiles.push(relative(join(extensionRoot, "src"), full));
+    }
+  };
+  visitHost(join(extensionRoot, "src"));
+  hostFiles.sort();
+  for (const relativePath of hostFiles) {
+    const target = join(output, relativePath);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(extensionRoot, "src", relativePath), target);
+  }
   for (const [sourcePath, targetPath] of USER_FILES) {
     const target = join(output, targetPath);
     mkdirSync(dirname(target), { recursive: true });
@@ -68,7 +84,8 @@ export function copyExtensionRuntime(outputDirectory) {
     copyFileSync(source, target);
   }
 
-  return ["extension.cjs", ...USER_FILES.map(([, target]) => target),
+  return [...hostFiles.map((file) => file.split(sep).join("/")),
+    ...USER_FILES.map(([, target]) => target),
     ...coreFiles.map((file) => "core/" + file)];
 }
 
