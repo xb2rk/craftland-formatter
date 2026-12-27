@@ -14,7 +14,27 @@ import { spawnSync, execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractGraph } from "../../src/graphify/extractor.mjs";
+import { extractGraph } from "../../src-v2/graphify/extractor.mjs";
+import { WorkspaceIndex } from "../../src-v2/symbols/index.mjs";
+import { createFsHost } from "../../src-v2/service/fs-host.mjs";
+import { collectSourceFiles } from "../../src-v2/service/files.mjs";
+
+/** Index every FC source file under scopeDir (v2 graphify is pure over the index). */
+function buildIndex(scopeDir) {
+  const index = new WorkspaceIndex(createFsHost(scopeDir));
+  for (const file of collectSourceFiles(scopeDir)) {
+    index.setFile(file, fs.readFileSync(file, "utf8"));
+  }
+  return index;
+}
+
+/** Markdown docs under docsDir as { name, content } pairs for the extractor. */
+function readDocs(docsDir) {
+  if (!fs.existsSync(docsDir)) return [];
+  return fs.readdirSync(docsDir)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => ({ name, content: fs.readFileSync(path.join(docsDir, name), "utf8") }));
+}
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_DIR = path.resolve(SCRIPT_DIR, "../..");
@@ -73,10 +93,9 @@ async function main() {
 
   console.log("\n--- Step 1: High-Signal AST & Event & Docs Extraction ---");
   const startTime = Date.now();
-  const extraction = extractGraph({
+  const extraction = extractGraph(buildIndex(options.scope), {
     repoRoot: options.repo,
-    scopeDir: options.scope,
-    docsDir: options.docs,
+    docs: readDocs(options.docs),
   });
   const duration = ((Date.now() - startTime) / 1000).toFixed(2);
 

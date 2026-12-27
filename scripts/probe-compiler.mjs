@@ -12,7 +12,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { parseWithOracle } from "./lib/extension-oracle.mjs";
-import { formatSource } from "../src/printer.mjs";
+import { formatSource } from "../src-v2/format/format.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repositoryRoot = resolve(packageRoot, "..", "..");

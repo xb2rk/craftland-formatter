@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Regenerate src/lint/foundational-types.mjs from the installed
+ * Regenerate src/resolve/foundational.generated.mjs from the installed
  * StdLibrary.fcc (the engine foundational library that is implicitly
  * in scope for every FC file, imported or not — the same exemption
  * no-unused-imports has always applied).
@@ -19,7 +19,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getFileIndex } from "../src/symbols/indexer.mjs";
+import { createFileUnit } from "../src-v2/resolve/project.mjs";
+import { extractSymbols, flattenSymbols } from "../src-v2/symbols/extractor.mjs";
 
 const TYPE_KINDS = new Set(["Tuple", "Component", "Enum", "Graph", "Define", "Alias"]);
 
@@ -41,14 +42,15 @@ if (!fs.existsSync(stdlibPath)) {
   process.exit(2);
 }
 
-const index = getFileIndex(stdlibPath);
-if (!index?.flatSymbols) {
+const unit = createFileUnit(stdlibPath, fs.readFileSync(stdlibPath, "utf8"));
+const flatSymbols = flattenSymbols(extractSymbols(unit));
+if (flatSymbols.size === 0) {
   console.error(`Indexer returned no symbols for ${stdlibPath}`);
   process.exit(2);
 }
 
 const names = [];
-for (const [name, symbol] of index.flatSymbols) {
+for (const [name, symbol] of flatSymbols) {
   if (TYPE_KINDS.has(symbol.kind)) names.push(name);
 }
 // Compiler-registered builtin types with NO declaration anywhere in the
@@ -63,7 +65,7 @@ for (const extra of SUPPLEMENTARY_BUILTIN_TYPES) {
 }
 names.sort();
 
-const outPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "lint", "foundational-types.mjs");
+const outPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src-v2", "resolve", "foundational.generated.mjs");
 const body = `/**
  * @fileoverview Foundational type names from StdLibrary.fcc.
  *

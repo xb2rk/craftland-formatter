@@ -58,5 +58,7 @@ export const PARSE_DIAGNOSTIC_CODES = Object.freeze({
   InvalidTypeArguments: "invalid-type-arguments",
   ExpectedTrailingComma: "expected-trailing-comma",
   UnexpectedTrailingComma: "unexpected-trailing-comma",
+  IsolatedClose: "isolated-close",
+  LeadingContinuation: "leading-continuation",
   ExpectedClosingParenHug: "expected-closing-paren-hug",
 });

@@ -86,8 +86,9 @@ export function separator(source, style, previous, current, owner, beforePreviou
     return style.spacing.operators === "compact" ? softline : line;
   }
 
-  const isAssignment = ASSIGN_SIGNS.has(left) || ASSIGN_SIGNS.has(right) ||
-    ASSIGNMENT_OPERATORS.has(left) || ASSIGNMENT_OPERATORS.has(right);
+  // spacing.assignment governs plain `=`/`:=` only; compound assignments
+  // follow spacing.operators (v1 contract, style-parity pinned).
+  const isAssignment = ASSIGN_SIGNS.has(left) || ASSIGN_SIGNS.has(right);
   const isOperator = BINARY_OPERATORS.has(left) || BINARY_OPERATORS.has(right) ||
     ASSIGNMENT_OPERATORS.has(left) || ASSIGNMENT_OPERATORS.has(right);
   if (isOperator) {

@@ -35,6 +35,8 @@ const PREFIX_CONTEXT_TEXTS = new Set([
   "+", "-", "*", "/", "%", "&", "|", "^", "&&", "||", "==", "!=", "<", ">",
   "<=", ">=", "as", "in", "!", "~", "return", "(", "[", "{", ",", ":",
 ]);
+/** Widest name/type column spread alignment will pad across (else normal spacing). */
+const MAX_ALIGNMENT_GAP = 30;
 
 /** Lower-bound index of the first token with end > offset (tokens are sorted). */
 function tokenIndexAfter(tokens, offset) {
@@ -333,53 +335,145 @@ export class PrinterContext {
     return concat(...docs);
   }
 
-  /** Alignment overrides for consecutive field/enum entries in a block. */
+  /**
+   * Alignment overrides for consecutive field/enum entries in a block.
+   * Runs split on blank lines (measured between adjacent parts, comments
+   * included) and on non-alignable members; comments inside a run do not
+   * split it. Each run aligns independently.
+   * @param {readonly import("./parts.mjs").Part[]} parts
+   * @param {string} owner
+   * @returns {Map<import("./parts.mjs").Part, import("./doc.mjs").Doc>}
+   */
   alignedEntryDocs(parts, owner) {
     const result = new Map();
-    let alignable = null;
-    if (owner === "GraphBlock" && this.style.alignment.fields) alignable = new Set(["Field", "Property"]);
-    if (owner === "DeclarationBlock") {
-      alignable = new Set();
-      if (this.style.alignment.fields) { alignable.add("Field"); alignable.add("Property"); }
-      if (this.style.alignment.enums) alignable.add("EnumMember");
-      if (alignable.size === 0) alignable = null;
-    }
-    if (!alignable) return result;
+    const alignEnums = owner === "DeclarationBlock" && this.style.alignment.enums;
+    const alignFields = (owner === "GraphBlock" || owner === "DeclarationBlock") &&
+      this.style.alignment.fields;
+    if (!alignEnums && !alignFields) return result;
+    const isAlignable = (part) => part.type === "node" &&
+      ((alignEnums && part.node.kind === "EnumMember") ||
+        (alignFields && (part.node.kind === "Field" || part.node.kind === "Property")));
 
     let run = [];
     const flush = () => {
-      if (run.length < 2) { run = []; return; }
-      const measured = run.map((entry) => {
-        const entryParts = this.partsOf(entry.node);
-        const eqIndex = entryParts.findIndex((p) => p.type === "token" && p.text === "=");
-        if (eqIndex < 0) return { entry, entryParts, eqIndex, width: null };
-        const before = this.printSequence(entryParts.slice(0, eqIndex), entry.node.kind);
-        return { entry, entryParts, eqIndex, width: flatWidthOf(before) };
-      });
-      // Entries whose before-'=' part contains a hardline (e.g. a decorator
-      // line) measure Infinity and never participate in alignment.
-      const widths = measured.map((m) => m.width).filter((w) => w !== null && Number.isFinite(w));
-      if (widths.length >= 2) {
-        const max = Math.max(...widths);
-        for (const m of measured) {
-          if (m.width === null || !Number.isFinite(m.width)) continue;
-          const pad = " ".repeat(max - m.width + 1);
-          result.set(m.entry, concat(
-            this.printSequence(m.entryParts.slice(0, m.eqIndex), m.entry.node.kind),
-            text(pad),
-            this.printSequence(m.entryParts.slice(m.eqIndex), m.entry.node.kind),
-          ));
-        }
-      }
+      if (run.length >= 2) this.alignEntryRun(run, result);
       run = [];
     };
-
+    let previous;
     for (const part of parts) {
-      if (part.type === "node" && alignable.has(part.node.kind)) run.push(part);
-      else flush();
+      if (run.length > 0 && previous &&
+          countBlanksInRange(this.source, previous.end, part.start) >= 1) {
+        flush();
+      }
+      if (isAlignable(part)) run.push(part);
+      else if (part.type === "node") flush();
+      previous = part;
     }
     flush();
     return result;
+  }
+
+  /**
+   * Emit aligned docs for one run (all enum members or all fields).
+   * @param {import("./parts.mjs").Part[]} run
+   * @param {Map<import("./parts.mjs").Part, import("./doc.mjs").Doc>} result
+   */
+  alignEntryRun(run, result) {
+    if (run[0].node.kind === "EnumMember") this.alignEnumRun(run, result);
+    else this.alignFieldRun(run, result);
+  }
+
+  /** `name = value` column alignment for one enum run. */
+  alignEnumRun(run, result) {
+    const rows = [];
+    for (const entry of run) {
+      const entryParts = this.partsOf(entry.node);
+      const eqIndex = entryParts.findIndex((p) => p.type === "token" && p.text === "=");
+      if (eqIndex <= 0) continue;
+      const nameDoc = this.printSequence(entryParts.slice(0, eqIndex), entry.node.kind);
+      const width = flatWidthOf(nameDoc);
+      if (!Number.isFinite(width)) return;
+      rows.push({ entry, width, nameDoc, valueParts: entryParts.slice(eqIndex + 1) });
+    }
+    if (rows.length < 2) return;
+    const widths = rows.map((r) => r.width);
+    const max = Math.max(...widths);
+    if (max - Math.min(...widths) > MAX_ALIGNMENT_GAP) return;
+    const assignSpacing = this.style.spacing.assignment === "compact" ? "=" : " = ";
+    for (const row of rows) {
+      result.set(row.entry, concat(
+        row.nameDoc,
+        text(" ".repeat(max - row.width) + assignSpacing),
+        this.printSequence(row.valueParts, row.entry.node.kind),
+      ));
+    }
+  }
+
+  /** Name/type/value column alignment for one field run. */
+  alignFieldRun(run, result) {
+    const rows = [];
+    for (const entry of run) {
+      const entryParts = this.partsOf(entry.node);
+      const eqIndex = entryParts.findIndex((p) => p.type === "token" && p.text === "=");
+      const hasAssign = eqIndex > 0;
+      const declParts = hasAssign ? entryParts.slice(0, eqIndex) : entryParts;
+      let nameIndex = 0;
+      while (nameIndex < declParts.length && declParts[nameIndex].type === "node" &&
+             declParts[nameIndex].node.kind === "Decorator") {
+        nameIndex += 1;
+      }
+      if (nameIndex >= declParts.length) return;
+      const nameDoc = this.printSequence([declParts[nameIndex]], entry.node.kind);
+      const nameWidth = flatWidthOf(nameDoc);
+      if (!Number.isFinite(nameWidth)) return;
+      const typeParts = declParts.slice(nameIndex + 1);
+      let typeDoc = null;
+      let typeWidth = 0;
+      if (typeParts.length > 0) {
+        typeDoc = this.printSequence(typeParts, entry.node.kind);
+        typeWidth = flatWidthOf(typeDoc);
+        if (!Number.isFinite(typeWidth)) return;
+      }
+      rows.push({
+        entry,
+        decoratorParts: declParts.slice(0, nameIndex),
+        nameDoc,
+        nameWidth,
+        typeDoc,
+        typeWidth,
+        hasType: typeParts.length > 0,
+        hasAssign,
+        valueParts: hasAssign ? entryParts.slice(eqIndex + 1) : [],
+      });
+    }
+    const nameWidths = rows.map((r) => r.nameWidth);
+    const maxName = Math.max(...nameWidths);
+    if (maxName - Math.min(...nameWidths) > MAX_ALIGNMENT_GAP) return;
+    const typedRows = rows.filter((r) => r.hasType);
+    const alignTypes = typedRows.length >= 2;
+    const maxType = alignTypes ? Math.max(...typedRows.map((r) => r.typeWidth)) : 0;
+    if (alignTypes &&
+        maxType - Math.min(...typedRows.map((r) => r.typeWidth)) > MAX_ALIGNMENT_GAP) return;
+    const assignSpacing = this.style.spacing.assignment === "compact" ? "=" : " = ";
+    for (const row of rows) {
+      const segments = [];
+      if (row.decoratorParts.length > 0) {
+        segments.push(this.printSequence(row.decoratorParts, row.entry.node.kind), text(" "));
+      }
+      segments.push(row.nameDoc);
+      if (row.hasType) {
+        segments.push(text(" ".repeat(maxName - row.nameWidth) + " "), row.typeDoc);
+        if (row.hasAssign) {
+          const padType = alignTypes ? " ".repeat(maxType - row.typeWidth) : "";
+          segments.push(text(padType + assignSpacing),
+            this.printSequence(row.valueParts, row.entry.node.kind));
+        }
+      } else if (row.hasAssign) {
+        segments.push(text(" ".repeat(maxName - row.nameWidth) + assignSpacing),
+          this.printSequence(row.valueParts, row.entry.node.kind));
+      }
+      result.set(row.entry, concat(...segments));
+    }
   }
 
   /** @param {import("../syntax/ast.mjs").SyntaxNode} node @returns {import("./doc.mjs").Doc} */
@@ -500,32 +594,44 @@ export class PrinterContext {
   }
 
   /**
-   * Alignment for broken collections: pad before ':'/'=' to a shared column.
+   * Alignment for collection entries: pad before ':'/'=' to a shared
+   * column. Padding lives in `ifBreak` so flat collections keep normal
+   * punctuation; the spaces around the separator come from the real
+   * separator rules (compact assignment stays compact). Alignment is
+   * all-or-nothing: every row must share one separator spelling.
    * @returns {import("./doc.mjs").Doc[] | null}
    */
   alignCollectionItems(items, kind) {
     if (kind !== "Collection" || !this.style.alignment.collections) return null;
-    const measured = items.map((itemParts) => {
+    const rows = items.map((itemParts) => {
       const sepIndex = itemParts.findIndex((p) =>
         p.type === "token" && (p.text === ":" || p.text === "="));
-      if (sepIndex < 0) return null;
+      if (sepIndex <= 0) return null;
       const keyDoc = group(this.printParts(itemParts.slice(0, sepIndex), kind), "never");
       const width = flatWidthOf(keyDoc);
       return Number.isFinite(width)
         ? { sepIndex, sepText: itemParts[sepIndex].text, width, keyDoc }
         : null;
     });
-    const widths = measured.filter(Boolean).map((m) => m.width);
-    if (widths.length < 2) return null;
-    const max = Math.max(...widths);
+    if (rows.length === 0 || rows.some((r) => !r) ||
+        rows.some((r) => r.sepText !== rows[0].sepText)) return null;
+    const max = Math.max(...rows.map((r) => r.width));
     return items.map((itemParts, index) => {
-      const m = measured[index];
-      if (!m) return group(this.printParts(itemParts, kind), this.logicalMode(itemParts));
-      const spaces = " ".repeat(max - m.width + (m.sepText === "=" ? 1 : 0));
+      const row = rows[index];
+      const sepPart = itemParts[row.sepIndex];
+      const valueParts = itemParts.slice(row.sepIndex + 1);
+      const beforeSep = separateParts(this.source, this.style,
+        itemParts[row.sepIndex - 1], sepPart, kind, itemParts[row.sepIndex - 2]);
+      const afterSep = valueParts.length > 0
+        ? separateParts(this.source, this.style, sepPart, valueParts[0], kind, itemParts[row.sepIndex - 1])
+        : emptyText;
       return concat(
-        m.keyDoc,
-        text(spaces + m.sepText + " "),
-        this.printParts(itemParts.slice(m.sepIndex + 1), kind),
+        row.keyDoc,
+        ifBreak(text(" ".repeat(max - row.width))),
+        beforeSep,
+        text(row.sepText),
+        afterSep,
+        group(this.printParts(valueParts, kind), this.logicalMode(valueParts)),
       );
     });
   }
@@ -538,6 +644,7 @@ export class PrinterContext {
     for (const part of interior) {
       if (part.type === "token" && part.text === ",") {
         row.end = part.end;
+        row.comma = part;
         rows.push(row);
         row = { parts: [], leading: [], trailing: [] };
         boundary = part.end;
@@ -574,7 +681,11 @@ export class PrinterContext {
       previousEnd = r.end ?? r.parts.at(-1).end;
       let lastTrailingEnd = null;
       for (const comment of r.trailing) {
-        docs.push(text("  "), this.printPart(comment, node.kind));
+        docs.push(
+          r.comma
+            ? separateParts(this.source, this.style, r.comma, comment, node.kind, r.parts.at(-1))
+            : spaceText,
+          this.printPart(comment, node.kind));
         lastTrailingEnd = comment.end;
       }
       if (lastTrailingEnd !== null) previousEnd = lastTrailingEnd;
@@ -604,6 +715,17 @@ export class PrinterContext {
     const kind = node.kind;
 
     if (interior.some((p) => p.type === "ignored")) {
+      return verbatim(this.source.slice(node.start, node.end));
+    }
+    // Groups containing a multiline literal keep their exact bytes (v1
+    // contract): reflowing around raw bytes could corrupt the literal's
+    // line structure. Same for any multiline group under preserve-breaks.
+    const [from, to] = this.syntaxIndexRange(node.start, node.end);
+    const hasMultilineLit = this.syntaxTokens.slice(from, to).some(
+      (token) => token.kind.endsWith("_LIT") && token.line !== token.endLine);
+    if (hasMultilineLit ||
+        (this.style.lineBreaks === "preserve" &&
+         hasLineBreakInRange(this.source, node.start, node.end))) {
       return verbatim(this.source.slice(node.start, node.end));
     }
     const hasComment = interior.some((p) => p.type === "token" && COMMENT_KINDS.has(p.token.kind));

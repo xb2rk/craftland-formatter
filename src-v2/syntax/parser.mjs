@@ -52,6 +52,12 @@ const SINGLE_NAME_DECORATOR_KINDS = new Set(["IDENTIFIER", "READONLY", "BRIDGING
 const STATEMENT_KEYWORDS = new Set([
   "for", "if", "while", "switch", "var", "return", "break", "continue",
 ]);
+/** Tokens that may never open a statement (oracle-pinned, GRAMMAR §7). */
+const INVALID_STATEMENT_STARTS = new Set([
+  "+", "-", "*", "/", "%", "&&", "||", "==", "!=", ".", ",", ":", "=", "<", ">", "[",
+]);
+/** Tokens that may not lead a line inside a delimited group (oracle-pinned). */
+const LEADING_CONTINUATION_TOKENS = new Set([",", ".", "&&", "||", "+", "-", "*", "/"]);
 const AFTER_TYPE_ARGUMENTS = new Set([
   "{", ".", "(", "[", ")", "]", "}", ":", ";", "=", ":=", ",",
   "==", "!=", "<", "<=", ">", ">=", "||", "&&", "+", "-", "*", "/", "%",
@@ -780,14 +786,24 @@ class Parser {
       }
       params.push(createNode(N.Parameter, paramStart, this.previous()?.end ?? paramStart, children));
       if (this.at(",")) {
-        this.take();
-        if (this.at(")")) break;
+        this.failIfLeadingContinuation(this.current());
+        const comma = this.take();
+        if (this.at(")")) {
+          this.fail(C.UnexpectedTrailingComma, "Parameter lists cannot end with a trailing comma.", comma);
+        }
         continue;
       }
       if (this.at(")")) break;
       this.fail(C.ExpectedParameterSeparator, "Expected ',' or ')' in the parameter list.");
     }
     if (!this.at(")")) this.fail(C.ExpectedParameterListClose, "Expected ')' to close the parameter list.");
+    // Oracle: a signature close on its own line is rejected; the final
+    // parameter must hug ')' (no trailing comma either, handled above).
+    const beforeClose = this.previous();
+    if (params.length > 0 && beforeClose &&
+        this.stream.hasLineBreakBetween(beforeClose.end, this.current().start)) {
+      this.fail(C.IsolatedClose, "A parameter list closing ')' must hug the final parameter.", this.current());
+    }
     const close = this.take();
     return createNode(N.ParameterList, open.start, close.end, params);
   }
@@ -869,12 +885,20 @@ class Parser {
     for (;;) {
       types.push(this.parseDomainType());
       if (this.at(",")) {
-        this.take();
-        if (this.at(">")) break;
+        this.failIfLeadingContinuation(this.current());
+        const comma = this.take();
+        if (this.at(">")) {
+          this.fail(C.UnexpectedTrailingComma, "Type arguments cannot end with a trailing comma.", comma);
+        }
         continue;
       }
       if (this.at(">")) break;
       this.fail(C.ExpectedToken, "Expected ',' or '>' in type arguments.");
+    }
+    const beforeClose = this.previous();
+    if (types.length > 0 && beforeClose &&
+        this.stream.hasLineBreakBetween(beforeClose.end, this.current().start)) {
+      this.fail(C.IsolatedClose, "A type-argument closing '>' must hug the final type.", this.current());
     }
     const close = this.take();
     const expected = TYPE_ARGUMENT_COUNTS.get(headName);
@@ -928,11 +952,16 @@ class Parser {
       // the older GRAMMAR §7.3 note. Grouping remains fine mid-expression.
       this.fail(C.UnexpectedStatementStart, "Unexpected '(' at the start of a statement.", head);
     }
+    if (INVALID_STATEMENT_STARTS.has(head.text)) {
+      // Operators/separators cannot open a statement (oracle-pinned): a
+      // line-leading `+`/`&&`/`.` after a broken expression lands here.
+      this.fail(C.UnexpectedStatementStart, `Unexpected '${head.text}' at the start of a statement.`, head);
+    }
     if (/_LIT$/.test(head.kind) || head.text === "true" || head.text === "false" || head.text === "nil") {
       this.fail(C.UnexpectedStatementStart, "Unexpected literal at the start of a statement.", head);
     }
     const startIndex = this.stream.index;
-    const expr = this.readExpression({ callUsage: this.statementCallUsage() });
+    const expr = this.readExpression({ callUsage: this.statementCallUsage(), allowPostfixEnd: true });
     return this.classifyExpressionStatement(expr, startIndex, this.stream.index);
   }
 
@@ -1126,11 +1155,11 @@ class Parser {
    * Scan an expression token sequence, building nested group/function
    * children. Stops at line breaks (unless the previous token continues
    * the expression), at `}`/`;`, and at caller-specific stop tokens.
-   * @param {{ stopAtBrace?: boolean, stopAtColon?: boolean, allowComma?: boolean, callUsage?: "bare" | "value" }} options
+   * @param {{ stopAtBrace?: boolean, stopAtColon?: boolean, allowComma?: boolean, callUsage?: "bare" | "value", allowPostfixEnd?: boolean }} options
    * @returns {import("./ast.mjs").SyntaxNode}
    */
   readExpression(options = {}) {
-    const { stopAtBrace = false, stopAtColon = false, allowComma = false, callUsage } = options;
+    const { stopAtBrace = false, stopAtColon = false, allowComma = false, callUsage, allowPostfixEnd = false } = options;
     const startToken = this.current();
     if (!startToken) this.fail(C.ExpectedExpression, "Expected an expression.");
     const startIndex = this.stream.index;
@@ -1202,7 +1231,7 @@ class Parser {
     if (!endToken || endToken.end < start) {
       this.fail(C.ExpectedExpression, "Expected an expression.", startToken);
     }
-    this.validateExpressionRange(startIndex, this.stream.index);
+    this.validateExpressionRange(startIndex, this.stream.index, allowPostfixEnd);
     return createNode(N.Expression, start, endToken.end, children);
   }
 
@@ -1314,6 +1343,20 @@ class Parser {
     return this.isNameToken(token) && /^[A-Z][A-Za-z0-9]*$/.test(token.text);
   }
 
+  /**
+   * Reject an operator/separator token leading a new line where the
+   * previous token already completed an item (oracle-pinned line-break
+   * roles in parameter/type-argument lists).
+   * @param {import("../lex/tokens.mjs").Token | null} token
+   */
+  failIfLeadingContinuation(token) {
+    const previous = this.previous();
+    if (token && previous && LEADING_CONTINUATION_TOKENS.has(token.text) &&
+        this.stream.hasLineBreakBetween(previous.end, token.start)) {
+      this.fail(C.LeadingContinuation, "Move the operator or separator to the previous line.", token);
+    }
+  }
+
   /** @param {import("../lex/tokens.mjs").Token} token */
   isContinuation(token) {
     return BINARY_OPS.has(token.text) || ASSIGN_OPS.has(token.text) ||
@@ -1321,7 +1364,7 @@ class Parser {
       token.text === "[" || token.text === "{" || token.text === "<" || token.text === ">";
   }
 
-  validateExpressionRange(startIndex, endIndex) {
+  validateExpressionRange(startIndex, endIndex, allowPostfixEnd = false) {
     const all = this.stream.tokens;
     if (endIndex <= startIndex) return;
     const first = all[startIndex];
@@ -1330,6 +1373,11 @@ class Parser {
       this.fail(C.InvalidOperatorSequence, `Expected an operand before '${first.text}'.`, first);
     }
     const last = all[endIndex - 1];
+    // A postfix update may only end a statement-level expression, never a
+    // nested value position (`var c = a++`, `return a++` are rejected).
+    if (!allowPostfixEnd && (last.text === "++" || last.text === "--")) {
+      this.fail(C.InvalidOperatorSequence, "A postfix update must end its statement.", last);
+    }
     if (BINARY_OPS.has(last.text) || ASSIGN_OPS.has(last.text) || last.text === "." || last.text === ",") {
       // A trailing '>'/'<' usually closes/opens a generic (`thisEntity<Entity>`,
       // `target<Collider>`); angle brackets are ambiguous with comparison
@@ -1352,6 +1400,13 @@ class Parser {
       const prevIsAngle = prev.text === ">" || prev.text === "<";
       if (prevIsBinary && tokenIsBinary && !prevIsAngle && !PREFIX_OPS.has(token.text) && !isShiftPair(prev.text, token.text)) {
         this.fail(C.InvalidOperatorSequence, `Expected an operand after '${prev.text}' but found '${token.text}'.`, token);
+      }
+      // Spaced `! =` is not `!=`: a `!` after a completed operand can only
+      // be a mangled inequality (oracle rejects `a ! = b`).
+      if (token.text === "!" && all[i + 1]?.text === "=" && endIndex > i + 1 &&
+          (TYPE_KINDS.has(prev.kind) || /_LIT$/.test(prev.kind) ||
+           prev.text === ")" || prev.text === "]" || prev.text === "}")) {
+        this.fail(C.InvalidOperatorSequence, "Unexpected '!' between operands; use '!=' for inequality.", token);
       }
     }
   }
@@ -1563,11 +1618,64 @@ class Parser {
   }
 
   /**
+   * Validate each top-level comma item inside a delimited group with the
+   * expression-range rules (trailing operators, binary/binary pairs,
+   * postfix position). Items are stream-index ranges between top-level
+   * commas (glued angles do not split). A trailing empty item (trailing
+   * comma) is skipped; other empty items are errors. Items containing an
+   * anonymous-function body are skipped: their statements were already
+   * validated as statements when the body was parsed.
+   * @param {number} startIndex First interior token index.
+   * @param {number} endIndex Close-token index (exclusive).
+   */
+  validateDelimitedItems(startIndex, endIndex) {
+    const tokens = this.stream.tokens;
+    const ranges = [];
+    let depth = 0;
+    let angleDepth = 0;
+    let itemStart = startIndex;
+    for (let i = startIndex; i < endIndex; i += 1) {
+      const token = tokens[i];
+      const prev = tokens[i - 1];
+      if (token.text === "<" && prev && prev.end === token.start) angleDepth += 1;
+      else if (token.text === ">" && angleDepth > 0 && prev && prev.end === token.start) angleDepth -= 1;
+      if (token.text === "(" || token.text === "[" || token.text === "{") depth += 1;
+      else if (token.text === ")" || token.text === "]" || token.text === "}") depth = Math.max(0, depth - 1);
+      if (token.text === "," && depth === 0 && angleDepth === 0) {
+        ranges.push([itemStart, i]);
+        itemStart = i + 1;
+      }
+    }
+    ranges.push([itemStart, endIndex]);
+    ranges.forEach(([from, to], index) => {
+      const isLast = index === ranges.length - 1;
+      if (from >= to) {
+        if (!isLast) {
+          this.fail(C.ExpectedExpression, "Expected an expression between commas.", tokens[from] ?? null);
+        }
+        return;
+      }
+      // Skip items containing an anonymous-function body at relative depth 0.
+      let relDepth = 0;
+      let sawFunc = false;
+      for (let i = from; i < to; i += 1) {
+        const text = tokens[i].text;
+        if (text === "(" || text === "[" || text === "{") {
+          if (text === "{" && relDepth === 0 && sawFunc) return;
+          relDepth += 1;
+        } else if (text === ")" || text === "]" || text === "}") relDepth -= 1;
+        else if (relDepth === 0 && text === "func") sawFunc = true;
+      }
+      this.validateExpressionRange(from, to, false);
+    });
+  }
+
+  /**
    * Consume one balanced delimited group starting at the current token.
-   * Validates the trailing-comma contract (GRAMMAR §12.5, oracle-probed):
-   * multiline collections and multiline bare calls require a trailing
-   * comma; localized strings and pure grouping forbid one. Value calls
-   * are left to the layout contract, not parse rejection.
+   * Validates the close/trailing-comma contract (GRAMMAR §12.5,
+   * oracle-probed): isolated closes need a trailing comma in collections
+   * and bare calls and are forbidden elsewhere; value calls, grouping,
+   * indexes and type arguments hug their close with no trailing comma.
    * @param {string} kind Node kind for the group node.
    * @param {"bare" | "value" | "collection"} [usage]
    * @param {import("../lex/tokens.mjs").Token | null} [head] Token right before
@@ -1596,6 +1704,15 @@ class Parser {
       if (token.text === closeText) break;
       if ((token.text === "}" && closeText !== "}") || (token.text === ")" && closeText !== ")") || (token.text === "]" && closeText !== "]")) {
         this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
+      }
+      // Oracle: operators/separators leading a line inside a group are
+      // rejected (`Run(1\n, 2)`, `a\n. b`); a unary +/- right after a
+      // separator on the new line stays legal (`{\n-1}`).
+      if (prevToken && LEADING_CONTINUATION_TOKENS.has(token.text) &&
+          this.stream.hasLineBreakBetween(prevToken.end, token.start) &&
+          !((token.text === "+" || token.text === "-") &&
+            (prevToken.text === "," || prevToken.text === "(" || prevToken.text === "{"))) {
+        this.fail(C.LeadingContinuation, "Move the operator or separator to the previous line.", token);
       }
       if (this.isAnonymousFunctionStart()) {
         children.push(this.parseAnonymousFunction());
@@ -1630,6 +1747,7 @@ class Parser {
     }
     if (this.done()) this.fail(C.UnterminatedDelimited, `Unterminated '${open.text}' group.`, open);
     const close = this.take();
+    this.validateDelimitedItems(interiorStart, this.stream.index - 1);
     if (open.text === "{") {
       this.validateBraceGroup(kind, head, this.stream.tokens.slice(interiorStart, this.stream.index - 1),
         open, close, this.collectionHead(interiorStart - 1));
@@ -1637,22 +1755,50 @@ class Parser {
     if (kind === N.TypeArguments && open.text === "<") {
       this.validateTypeArgumentCounts(interiorStart);
     }
+    // Close/trailing-comma contract (oracle-pinned 1.12.0): a closing
+    // delimiter on its own line is an isolated close — collections and
+    // bare calls accept it only with a trailing comma; value calls,
+    // grouping, indexes and type arguments must hug the final token and
+    // never take a trailing comma. Hug closes are always legal, even
+    // when the group spans lines (`Use(a ||\n b)`).
     const beforeClose = this.stream.tokens[this.stream.index - 2] ?? null;
     const hasTrailingComma = beforeClose?.text === ",";
-    const multiline = this.stream.hasLineBreakBetween(open.end, close.start);
+    const interiorEmpty = this.stream.index - 1 <= interiorStart;
+    // Isolated close = close alone on its line with NO trailing comma;
+    // a trailing-comma close on its own line is the canonical multiline
+    // form for collections and bare calls.
+    const closeOnOwnLine = !interiorEmpty && beforeClose !== null && !hasTrailingComma &&
+      this.stream.hasLineBreakBetween(beforeClose.end, close.start);
     if (open.text === "{") {
       if (kind === N.LocalizedString) {
         if (hasTrailingComma) {
           this.fail(C.UnexpectedTrailingComma, "Localized string literals cannot end with a trailing comma.", beforeClose);
         }
-      } else if (multiline && !hasTrailingComma) {
-        this.fail(C.ExpectedTrailingComma, "Multiline collection literals require a trailing comma.", close);
+        if (closeOnOwnLine) {
+          this.fail(C.IsolatedClose, "A localized string closing '}' must hug its final token.", close);
+        }
+      } else if (closeOnOwnLine) {
+        this.fail(C.ExpectedTrailingComma, "A collection closing '}' on its own line requires a trailing comma.", close);
       }
     } else if (open.text === "(") {
-      if (usage === "bare" && multiline && !hasTrailingComma) {
-        this.fail(C.ExpectedTrailingComma, "Multiline bare calls require a trailing comma.", close);
-      } else if (usage === undefined && hasTrailingComma) {
-        this.fail(C.UnexpectedTrailingComma, "Parenthesized expressions cannot end with a trailing comma.", beforeClose);
+      if (usage === "bare") {
+        if (closeOnOwnLine) {
+          this.fail(C.ExpectedTrailingComma, "A bare-call closing ')' on its own line requires a trailing comma.", close);
+        }
+      } else {
+        if (hasTrailingComma) {
+          this.fail(C.UnexpectedTrailingComma, "This group cannot end with a trailing comma.", beforeClose);
+        }
+        if (closeOnOwnLine) {
+          this.fail(C.IsolatedClose, "The closing ')' must hug its final token.", close);
+        }
+      }
+    } else if (open.text === "[" || open.text === "<") {
+      if (hasTrailingComma) {
+        this.fail(C.UnexpectedTrailingComma, "This group cannot end with a trailing comma.", beforeClose);
+      }
+      if (closeOnOwnLine) {
+        this.fail(C.IsolatedClose, `The closing '${closeText}' must hug its final token.`, close);
       }
     }
     return createNode(kind, open.start, close.end, children);

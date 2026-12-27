@@ -5,12 +5,12 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { OPTIONS } from "../src/config-registry.mjs";
+import { OPTIONS } from "../src-v2/config/registry.mjs";
 
 /**
  * Builds a JSON schema fragment for a single configuration option.
  *
- * @param {import("../src/config-registry.mjs").OptionDefinition} option
+ * @param {import("../src-v2/config/registry.mjs").OptionDefinition} option
  * @returns {Record<string, unknown>} JSON schema object.
  */
 function optionSchema(option) {
@@ -112,7 +112,7 @@ function schema() {
 /**
  * Returns TypeScript primitive/union type string for a config option.
  *
- * @param {import("../src/config-registry.mjs").OptionDefinition} option
+ * @param {import("../src-v2/config/registry.mjs").OptionDefinition} option
  * @returns {string}
  */
 function tsType(option) {

@@ -11,8 +11,20 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { queryBlastRadius } from "../../src/graphify/query.mjs";
-import { extractGraph } from "../../src/graphify/extractor.mjs";
+import { queryBlastRadius } from "../../src-v2/graphify/query.mjs";
+import { extractGraph } from "../../src-v2/graphify/extractor.mjs";
+import { WorkspaceIndex } from "../../src-v2/symbols/index.mjs";
+import { createFsHost } from "../../src-v2/service/fs-host.mjs";
+import { collectSourceFiles } from "../../src-v2/service/files.mjs";
+
+/** Index every FC source file under scopeDir (v2 graphify is pure over the index). */
+function buildIndex(scopeDir) {
+  const index = new WorkspaceIndex(createFsHost(scopeDir));
+  for (const file of collectSourceFiles(scopeDir)) {
+    index.setFile(file, fs.readFileSync(file, "utf8"));
+  }
+  return index;
+}
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_DIR = path.resolve(SCRIPT_DIR, "../..");
@@ -67,9 +79,8 @@ async function main() {
   } else {
     // Run on-the-fly extraction
     console.error("[graphify:query] Extracting fresh graph in-memory...");
-    extraction = extractGraph({
+    extraction = extractGraph(buildIndex(path.join(repo, "Assets", "Scripts")), {
       repoRoot: repo,
-      scopeDir: path.join(repo, "Assets", "Scripts"),
     });
   }
 

@@ -7,7 +7,7 @@
  * `printerOptions`, rewritten clean.
  */
 
-import { CRLF, LF, TAB, firstLineBreak } from "../core/chars.mjs";
+import { CRLF, LF, TAB } from "../core/chars.mjs";
 import {
   ConfigError,
   defaultLeaves,
@@ -58,7 +58,13 @@ export function adaptOptions(input = {}, source = "") {
   let eol = LF;
   if (leaves.endOfLine === "crlf") eol = CRLF;
   else if (leaves.endOfLine === "preserve") {
-    eol = firstLineBreak(source) === CRLF ? CRLF : LF;
+    // Majority vote over the source's line breaks (v1 contract): a stray
+    // CRLF inside a block comment or raw literal must not flip the file.
+    const segments = source.split(CRLF);
+    const crlfCount = segments.length - 1;
+    let lfCount = 0;
+    for (const segment of segments) lfCount += segment.split(LF).length - 1;
+    eol = crlfCount > lfCount ? CRLF : LF;
   }
 
   return {

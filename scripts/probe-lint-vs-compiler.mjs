@@ -21,7 +21,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lintSource } from "../src/lint/engine.mjs";
+import { lintSource } from "../src-v2/lint/engine.mjs";
+import { WorkspaceIndex } from "../src-v2/symbols/index.mjs";
+import { createFsHost } from "../src-v2/service/fs-host.mjs";
 
 const packageRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repositoryRoot = resolve(packageRoot, "..", "..");
@@ -384,7 +386,20 @@ function runCase(c, keep) {
     const fixturePath = join(assets, "Fixture.fcg");
     writeFileSync(fixturePath, c.source, "utf8");
 
-    const { lintResult } = lintSource(c.source, {}, fixturePath);
+    // v2 lint is pure: hand it an index over the scratch project (imports
+    // resolved lazily from disk through the fs host, like the service CLI).
+    const index = new WorkspaceIndex(createFsHost(scratch));
+    index.setFile(join(assets, "Contracts", "ProbeTypes.fcc"), CONTRACTS);
+    const ensureIndexed = (fromPath, rawPath) => {
+      const resolved = index.resolveImport(fromPath, { path: rawPath });
+      if (resolved && !index.getEntry(resolved) && existsSync(resolved)) {
+        index.setFile(resolved, readFileSync(resolved, "utf8"));
+      }
+    };
+    ensureIndexed(fixturePath, "Math.fcc");
+    ensureIndexed(fixturePath, "StdLibrary.fcc");
+    ensureIndexed(fixturePath, "Contracts/ProbeTypes.fcc");
+    const { lintResult } = lintSource(c.source, {}, fixturePath, index);
     const r = spawnSync(executable, ["-i", "Assets"], {
       cwd: scratch, encoding: "utf8", timeout: 60_000, windowsHide: true,
     });
