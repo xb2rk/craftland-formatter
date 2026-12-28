@@ -202,6 +202,34 @@ function createCommands({ vscode, core, configResolver, diagnostics, log = null 
     }
   }
 
+  async function initConfig() {
+    const document = activeDocument();
+    if (!document) return;
+
+    try {
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const root = vscode.workspace?.getWorkspaceFolder?.(document.uri)?.uri?.fsPath
+        ?? path.dirname(document.uri.fsPath);
+      const target = path.join(root, ".fcfmt.json");
+      if (fs.existsSync(target)) {
+        void vscode.window.showInformationMessage("FC Format: .fcfmt.json already exists at " + target);
+        return;
+      }
+      const resolved = configResolver.getResolvedConfig(document.uri.fsPath, document);
+      const payload = {
+        $schema: "./node_modules/fc-format/schema.json",
+        ...resolved.options,
+      };
+      fs.writeFileSync(target, JSON.stringify(payload, null, 2) + "\n", "utf8");
+      const doc = await vscode.workspace.openTextDocument(target);
+      await vscode.window.showTextDocument(doc, { preview: false });
+      void vscode.window.showInformationMessage("FC Format: created " + target);
+    } catch (error) {
+      void vscode.window.showErrorMessage("FC Format: " + String(error.message ?? error));
+    }
+  }
+
   function editorFormattingOptions(editor) {
     return editor?.options ? {
       tabSize: typeof editor.options.tabSize === "number" ? editor.options.tabSize : 2,
@@ -304,12 +332,54 @@ function createCommands({ vscode, core, configResolver, diagnostics, log = null 
     });
   }
 
+  async function fixAllSafeCommand() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || !isFcDocument(editor.document)) {
+      void vscode.window.showInformationMessage("Open a .fcg or .fcc file first.");
+      return;
+    }
+    const document = editor.document;
+    try {
+      const lintResult = core.lintSource(document.getText(), {}, document.uri.fsPath);
+      const diagnostics = lintResult?.lintResult?.diagnostics ?? lintResult?.diagnostics ?? [];
+      const fixes = (diagnostics ?? [])
+        .map((d) => d?.fix)
+        .filter((f) => f && f.applicability === "safe" && typeof f.start === "number" && typeof f.end === "number")
+        .sort((a, b) => (b.start - a.start) || (b.end - a.end));
+      let lastStart = Number.POSITIVE_INFINITY;
+      const applicable = [];
+      for (const fix of fixes) {
+        if (fix.end > lastStart) continue;
+        applicable.push(fix);
+        lastStart = fix.start;
+      }
+      if (applicable.length === 0) {
+        void vscode.window.showInformationMessage("FC Format: no safe lint fixes available.");
+        return;
+      }
+      const applied = await editor.edit((builder) => {
+        for (const fix of applicable) {
+          const start = document.positionAt(Math.max(0, Math.min(fix.start, document.getText().length)));
+          const end = document.positionAt(Math.max(0, Math.min(fix.end, document.getText().length)));
+          builder.replace(new vscode.Range(start, end), fix.text ?? "");
+        }
+      });
+      if (!applied) {
+        void vscode.window.showErrorMessage("FC Format: could not apply lint fixes.");
+      }
+    } catch (error) {
+      void vscode.window.showErrorMessage("FC Format: " + String(error?.message ?? error));
+    }
+  }
+
   return {
     preview,
     explainConfig,
+    initConfig,
     formatDocument: formatCommand,
     formatSelection: formatSelectionCommand,
     organizeImports: organizeImportsCommand,
+    fixAllSafe: fixAllSafeCommand,
     prepareFormat,
     prepareRangeFormat,
     prepareOrganizeImports,

@@ -166,7 +166,13 @@ export function computeRangeEdits(source, kind, range, options = {}) {
   if (end < range.start || start > range.end) return { edits: [], diagnostics: [] };
 
   let newText = formattedLines.slice(first, lastFormatted + 1).map((l) => l.text).join(style.eol);
-  if (end < source.length) newText += style.eol;
+  if (lastFormatted >= first) {
+    if (end < source.length) {
+      newText += style.eol;
+    } else if (endsWithLineBreak(formatted.output)) {
+      newText += style.eol;
+    }
+  }
   void sourceText;
   return { edits: [{ start, end, newText }], diagnostics: [] };
 }

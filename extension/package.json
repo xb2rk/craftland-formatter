@@ -1,5 +1,5 @@
 {
-  "name": "fc-format-v5-vscode",
+  "name": "fc-format-vscode",
   "displayName": "Free Fire Craftland Code Formatter",
   "description": "Official-grade code formatter, static linter, and range-formatting engine for Free Fire Craftland (.fcg, .fcc).",
   "version": "2.0.2",
@@ -73,6 +73,14 @@
       {
         "command": "fcfmt.explainConfig",
         "title": "FC Format: Explain Configuration"
+      },
+      {
+        "command": "fcfmt.initConfig",
+        "title": "FC Format: Create .fcfmt.json from Resolved Config"
+      },
+      {
+        "command": "fcfmt.fixAllSafe",
+        "title": "FC Format: Fix All Safe Lint Issues"
       }
     ],
     "keybindings": [

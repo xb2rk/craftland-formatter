@@ -34,7 +34,7 @@
 ## Installation & Setup
 
 ### 1. Install from VSIX
-1. Download `fc-format-v5-vscode-2.0.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases).
+1. Download `fc-format-vscode-2.0.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases).
 2. In VS Code, go to **Extensions** (`Ctrl+Shift+X`).
 3. Click the **`...`** (Views and More Actions) menu in the top-right corner.
 4. Select **Install from VSIX...** and pick the downloaded `.vsix` file.
@@ -45,7 +45,7 @@ Add the following to your VS Code `settings.json`:
 ```json
 {
   "[ffugclanguage]": {
-    "editor.defaultFormatter": "craftland-community.fc-format-v5-vscode",
+    "editor.defaultFormatter": "craftland-community.fc-format-vscode",
     "editor.formatOnSave": true
   }
 }

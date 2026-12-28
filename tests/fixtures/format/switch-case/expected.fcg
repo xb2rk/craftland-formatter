@@ -1,0 +1,14 @@
+import "StdLibrary.fcc" as StdLibrary
+
+graph Demo {
+  func Run(v int) {
+    switch v {
+    case 1:
+      Do()
+    case 2:
+      Do2()
+    default:
+      Do3()
+    }
+  }
+}

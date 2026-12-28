@@ -34,7 +34,7 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
   const statusBar = vscode.window?.createStatusBarItem?.() ?? null;
   if (statusBar) {
     statusBar.text = "$(symbol-method) FC Format";
-    statusBar.tooltip = "FC Format: workspace index and lint status";
+    statusBar.tooltip = "FC Format";
     statusBar.show?.();
     context.subscriptions.push(statusBar);
   }
@@ -42,13 +42,54 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     context.subscriptions.push(outputChannel);
   }
 
+  function activeFcDocument() {
+    const doc = vscode.window?.activeTextEditor?.document;
+    return isFcDocument(doc) ? doc : null;
+  }
+
+  function setStatus(text, tooltip) {
+    if (!statusBar) return;
+    statusBar.text = text;
+    if (tooltip) statusBar.tooltip = tooltip;
+  }
+
   const configResolver = createConfigResolver(vscode, core);
-  const diagnostics = createDiagnostics({
+  let diagnostics; // assigned below
+
+  function updateStatusForDocument(document, publishedDiagnostics = null, meta = null) {
+    if (!statusBar) return;
+    const active = activeFcDocument();
+    if (active && document?.uri?.toString?.() !== active.uri.toString()) return;
+    const target = active ?? document;
+    if (!isFcDocument(target)) {
+      setStatus("$(symbol-method) FC Format", "FC Format");
+      return;
+    }
+    if (meta?.ignored) {
+      setStatus("$(circle-slash) FC Format: ignored", "File is ignored by FC Format config");
+      return;
+    }
+    const diags = publishedDiagnostics ?? diagnostics?.collection?.get?.(target.uri) ?? [];
+    const errors = diags.filter((d) => (d.severity ?? 0) === 0).length;
+    const warnings = diags.filter((d) => (d.severity ?? 0) === 1).length;
+    if (errors > 0) {
+      setStatus(`$(error) FC Format: ${errors} error${errors === 1 ? "" : "s"}`, "FC Format diagnostics");
+    } else if (warnings > 0) {
+      setStatus(`$(warning) FC Format: ${warnings} warning${warnings === 1 ? "" : "s"}`, "FC Format diagnostics");
+    } else {
+      setStatus("$(check) FC Format: OK", "No FC Format diagnostics");
+    }
+  }
+
+  diagnostics = createDiagnostics({
     vscode,
     core,
     configResolver,
     delayMs: diagnosticDelayMs,
     log,
+    onPublish(document, publishedDiagnostics, _issues, meta) {
+      updateStatusForDocument(document, publishedDiagnostics, meta);
+    },
   });
   context.subscriptions.push(diagnostics.collection);
 
@@ -63,9 +104,11 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     }),
     vscode.commands.registerCommand("fcfmt.preview", commands.preview),
     vscode.commands.registerCommand("fcfmt.explainConfig", commands.explainConfig),
+    vscode.commands.registerCommand("fcfmt.initConfig", commands.initConfig),
     vscode.commands.registerCommand("fcfmt.formatDocument", commands.formatDocument),
     vscode.commands.registerCommand("fcfmt.formatSelection", commands.formatSelection),
     vscode.commands.registerCommand("fcfmt.organizeImports", commands.organizeImports),
+    vscode.commands.registerCommand("fcfmt.fixAllSafe", commands.fixAllSafe),
     vscode.workspace.onDidOpenTextDocument((document) => diagnostics.schedule(document)),
     vscode.workspace.onDidChangeTextDocument((event) => diagnostics.schedule(event.document)),
     vscode.workspace.onDidCloseTextDocument((document) => {
@@ -161,6 +204,19 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
     );
   }
 
+  if (vscode.window?.onDidChangeActiveTextEditor) {
+    context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor((editor) => {
+        const doc = editor?.document;
+        if (isFcDocument(doc)) {
+          updateStatusForDocument(doc, diagnostics.collection.get(doc.uri));
+        } else if (doc) {
+          setStatus("$(symbol-method) FC Format", "FC Format");
+        }
+      })
+    );
+  }
+
   function looksLikeFcWorkspace(folderPath) {
     try {
       if (existsSync(join(folderPath, "fcconfig.json")) || existsSync(join(folderPath, ".fcfmt.json"))) return true;
@@ -180,19 +236,22 @@ function createExtension(vscode, core, context, { diagnosticDelayMs = DIAGNOSTIC
       const folderPath = folder?.uri?.fsPath;
       if (folderPath && looksLikeFcWorkspace(folderPath)) {
         setTimeout(() => {
-          if (statusBar) {
-            statusBar.text = "$(sync~spin) FC Format: indexing…";
+          if (statusBar && !activeFcDocument()) {
+            statusBar.text = "$(sync~spin) FC Format: indexing...";
+            statusBar.tooltip = "FC Format: indexing workspace symbols";
           }
           Promise.resolve(core.warmupWorkspaceIndex(folderPath))
             .then(() => {
-              if (statusBar) {
+              if (statusBar && !activeFcDocument()) {
                 statusBar.text = "$(check) FC Format: ready";
+                statusBar.tooltip = "FC Format";
               }
               log(`workspace index ready: ${folderPath}`);
             })
             .catch((error) => {
-              if (statusBar) {
+              if (statusBar && !activeFcDocument()) {
                 statusBar.text = "$(symbol-method) FC Format";
+                statusBar.tooltip = "FC Format";
               }
               log(`workspace index failed for ${folderPath}: ${String(error?.message ?? error)}`);
             });

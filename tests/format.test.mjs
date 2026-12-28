@@ -183,6 +183,22 @@ test("range edits reproduce the full format and stay empty on clean regions", ()
   assert.deepEqual(clean.edits, []);
 });
 
+test("range edits: pure deletion hunk does not insert a spurious blank line", () => {
+  // Extra blank line before final graph brace should be removed by formatting.
+  const source = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n    Do()\n  }\n\n}\n';
+  const full = formatted(source);
+  assert.equal(full, 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n    Do()\n  }\n}\n');
+
+  // Whole-range edit application must match full format exactly (regression: deletion hunk).
+  const res = computeRangeEdits(source, "fcg", { start: 0, end: source.length });
+  assert.deepEqual(res.diagnostics, []);
+  let applied = source;
+  for (const edit of [...res.edits].sort((a, b) => b.start - a.start)) {
+    applied = applied.slice(0, edit.start) + edit.newText + applied.slice(edit.end);
+  }
+  assert.equal(applied, full);
+});
+
 test("mutation fuzz: formatting never crashes and output (when present) is idempotent", () => {
   let seed = 0x51ab3;
   const rand = () => {

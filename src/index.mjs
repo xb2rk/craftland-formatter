@@ -42,5 +42,5 @@ export {
 } from "./symbols/persist.mjs";
 export { extractGraph } from "./graphify/extractor.mjs";
 export { computeCircularCycles, queryBlastRadius } from "./graphify/query.mjs";
-export { lintDocument, lintSource } from "./lint/engine.mjs";
+export { lintDocument, lintSource, applySafeLintFixes } from "./lint/engine.mjs";
 export { BUILTIN_RULES, RULES_BY_ID } from "./lint/rules/index.mjs";

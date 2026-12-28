@@ -13,6 +13,7 @@ test("public facade exports exactly the supported surface", () => {
     "RULES_BY_ID",
     "SourceText",
     "WorkspaceIndex",
+    "applySafeLintFixes",
     "buildProjectIndex",
     "computeCircularCycles",
     "computeRangeEdits",

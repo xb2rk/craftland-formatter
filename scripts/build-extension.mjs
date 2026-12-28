@@ -17,6 +17,8 @@ const USER_FILES = Object.freeze([
   ["docs/CONFIG_REFERENCE.md", "docs/CONFIG_REFERENCE.md"],
   ["docs/STYLE_GUIDE.md", "docs/STYLE_GUIDE.md"],
   ["docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.md"],
+  ["docs/LINTING.md", "docs/LINTING.md"],
+  ["docs/LSP.md", "docs/LSP.md"],
   ["CHANGELOG.md", "docs/CHANGELOG.md"],
 ]);
 

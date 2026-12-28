@@ -12,7 +12,7 @@ Production-grade code formatter, static linter, and surgical range-formatting en
 ## Quick Start (VS Code)
 
 ### 1. Install Extension
-Download `fc-format-v5-vscode-2.0.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases/tag/v2.0.2) and install via:
+Download `fc-format-vscode-2.0.2.vsix` from [Releases](https://github.com/xb2rk/craftland-formatter/releases/tag/v2.0.2) and install via:
 **Extensions (`Ctrl+Shift+X`) → `...` menu → Install from VSIX...**
 
 ### 2. Enable Format on Save
@@ -21,7 +21,7 @@ Add to your VS Code `settings.json`:
 ```json
 {
   "[ffugclanguage]": {
-    "editor.defaultFormatter": "craftland-community.fc-format-v5-vscode",
+    "editor.defaultFormatter": "craftland-community.fc-format-vscode",
     "editor.formatOnSave": true
   }
 }
@@ -221,6 +221,17 @@ Place `.fcfmt.json` at your project root to enforce consistent team styles on Gi
 Full list of 20+ options: see [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md).
 
 ---
+
+## LSP (Neovim / Helix)
+
+Minimal stdio LSP server (`fc-lsp`) is available for editor integration. It reuses the same formatter/lint/symbol core and is capability-gated (safe defaults to avoid conflicts with the official Craftland extension).
+
+```bash
+fc-lsp --stdio --profile=safe
+fc-lsp --stdio --profile=nvim
+```
+
+See [`docs/LSP.md`](docs/LSP.md) for profiles, `.fc-lsp.json` config, and Neovim/Helix examples.
 
 ## CLI Quick Reference
 

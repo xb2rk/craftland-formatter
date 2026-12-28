@@ -273,7 +273,7 @@ graph TestGraph {
   assert.equal(lintResult.diagnostics[0].severity, "error");
 });
 
-test("lint: no-duplicate-imports flags conflicting aliases only", () => {
+test("lint: no-duplicate-imports flags conflicting aliases only and offers safe fix", () => {
   const badSource = `import "Math.fcc" as Math
 import "Math.fcc" as Math2
 import "Other.fcc" as Math
@@ -290,6 +290,12 @@ graph TestGraph {
   assert.equal(lintResult.diagnostics.length, 1);
   assert.equal(lintResult.diagnostics[0].ruleId, "no-duplicate-imports");
   assert.match(lintResult.diagnostics[0].message, /Import alias 'Math' is already used/);
+  assert.equal(lintResult.diagnostics[0].fix.applicability, "safe");
+
+  const fix = lintResult.diagnostics[0].fix;
+  const fixed = badSource.slice(0, fix.start) + fix.text + badSource.slice(fix.end);
+  assert.ok(!fixed.includes('import "Other.fcc" as Math'));
+  assert.equal(lintSource(fixed).lintResult.diagnostics.length, 0);
 
   const sameModule = `import "Math.fcc" as Math
 import "Math.fcc" as Math2

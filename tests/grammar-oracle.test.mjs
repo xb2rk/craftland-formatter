@@ -58,7 +58,7 @@ test("rejects missing import and unfinished blocks", (t) => {
 
 test("rejects a different syntax bundle hash", (t) => {
   if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
-  const path = join(tmpdir(), "fc-format-v5-wrong-bundle-" + randomUUID() + ".js");
+  const path = join(tmpdir(), "fc-format-wrong-bundle-" + randomUUID() + ".js");
   writeFileSync(path, "module.exports = {};", "utf8");
   try {
     assert.throws(() => grammarMetadata(path), /grammar hash mismatch/);

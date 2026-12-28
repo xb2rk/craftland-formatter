@@ -44,29 +44,76 @@ function registerProviders({ vscode, core, commands }) {
       },
     }),
     vscode.languages.registerCodeActionsProvider(SELECTOR, {
-      provideCodeActions(document, range, codeActionContext) {
-        const hasOrganizeRequest = !codeActionContext.only ||
-          (codeActionContext.only.contains && codeActionContext.only.contains(vscode.CodeActionKind.SourceOrganizeImports));
+      provideCodeActions(document, _range, codeActionContext) {
+        const requested = codeActionContext?.only;
+        const wantsOrganize = !requested ||
+          (requested.contains && requested.contains(vscode.CodeActionKind.SourceOrganizeImports));
+        const wantsQuickFix = !requested ||
+          (requested.contains && requested.contains(vscode.CodeActionKind.QuickFix));
+        const wantsFixAll = !requested ||
+          (requested.contains && requested.contains(vscode.CodeActionKind.SourceFixAll));
 
-        if (!hasOrganizeRequest) {
-          return [];
+        const actions = [];
+
+        if (wantsOrganize) {
+          const prepared = commands.prepareOrganizeImports(document);
+          if (prepared.edits.length > 0) {
+            const action = new vscode.CodeAction("Organize FC Imports", vscode.CodeActionKind.SourceOrganizeImports);
+            action.edit = new vscode.WorkspaceEdit();
+            for (const edit of prepared.edits) {
+              action.edit.replace(document.uri, edit.range, edit.newText);
+            }
+            actions.push(action);
+          }
         }
 
-        const prepared = commands.prepareOrganizeImports(document);
-        if (prepared.edits.length === 0) {
-          return [];
+        const safeFixDiagnostics = [];
+        if (wantsQuickFix || wantsFixAll) {
+          for (const diagnostic of codeActionContext?.diagnostics ?? []) {
+            const fix = diagnostic?.fcFix;
+            if (!fix || fix.applicability !== "safe") continue;
+            if (typeof fix.start !== "number" || typeof fix.end !== "number") continue;
+            safeFixDiagnostics.push(diagnostic);
+            if (wantsQuickFix) {
+              const title = fix.title || "Apply FC lint fix";
+              const action = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+              action.edit = new vscode.WorkspaceEdit();
+              const start = document.positionAt(Math.max(0, Math.min(fix.start, document.getText().length)));
+              const end = document.positionAt(Math.max(0, Math.min(fix.end, document.getText().length)));
+              action.edit.replace(document.uri, new vscode.Range(start, end), fix.text ?? "");
+              action.diagnostics = [diagnostic];
+              action.isPreferred = true;
+              actions.push(action);
+            }
+          }
         }
 
-        const action = new vscode.CodeAction("Organize FC Imports", vscode.CodeActionKind.SourceOrganizeImports);
-        action.edit = new vscode.WorkspaceEdit();
-        for (const edit of prepared.edits) {
-          action.edit.replace(document.uri, edit.range, edit.newText);
+        if (wantsFixAll && safeFixDiagnostics.length > 0) {
+          // Apply non-overlapping fixes in reverse offset order.
+          const fixes = safeFixDiagnostics
+            .map((d) => ({ d, fix: d.fcFix }))
+            .sort((a, b) => (b.fix.start - a.fix.start) || (b.fix.end - a.fix.end));
+          const action = new vscode.CodeAction("Fix all safe FC lint issues", vscode.CodeActionKind.SourceFixAll);
+          action.edit = new vscode.WorkspaceEdit();
+          let lastStart = Number.POSITIVE_INFINITY;
+          const picked = [];
+          for (const item of fixes) {
+            const { fix } = item;
+            if (fix.end > lastStart) continue;
+            const start = document.positionAt(Math.max(0, Math.min(fix.start, document.getText().length)));
+            const end = document.positionAt(Math.max(0, Math.min(fix.end, document.getText().length)));
+            action.edit.replace(document.uri, new vscode.Range(start, end), fix.text ?? "");
+            picked.push(item.d);
+            lastStart = fix.start;
+          }
+          action.diagnostics = picked;
+          if (picked.length > 0) actions.push(action);
         }
 
-        return [action];
+        return actions;
       },
     }, {
-      providedCodeActionKinds: [vscode.CodeActionKind.SourceOrganizeImports],
+      providedCodeActionKinds: [vscode.CodeActionKind.SourceOrganizeImports, vscode.CodeActionKind.QuickFix, vscode.CodeActionKind.SourceFixAll],
     }),
     vscode.languages.registerDocumentSymbolProvider(SELECTOR, {
       provideDocumentSymbols(document) {

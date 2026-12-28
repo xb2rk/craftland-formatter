@@ -207,7 +207,7 @@ var rawTable = {
 
 ```json
 {
-  "$schema": "./node_modules/fc-format-v5/schema.json",
+  "$schema": "./node_modules/fc-format/schema.json",
   "printWidth": 100,
   "indent": {
     "style": "space",

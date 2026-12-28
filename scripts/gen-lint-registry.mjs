@@ -19,7 +19,7 @@ import { BUILTIN_RULES } from "../src/lint/rules/index.mjs";
 
 // Rules whose diagnostics carry an autofix today. Kept explicit (not
 // sniffed from source text) so adding a fix is a reviewed registry change.
-const FIXABLE = new Set(["no-unused-imports"]);
+const FIXABLE = new Set(["no-unused-imports", "no-duplicate-imports"]);
 
 const registry = {
   version: 1,

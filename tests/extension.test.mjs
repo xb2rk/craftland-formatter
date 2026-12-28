@@ -138,7 +138,7 @@ function fakeVscode(document, customCore = null) {
         Object.assign(this, { range, message, severity });
       }
     },
-    DiagnosticSeverity: { Error: 0 },
+    DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2 },
     DocumentSymbol: class {
       constructor(name, detail, kind, range, selectionRange) {
         Object.assign(this, { name, detail, kind, range, selectionRange, children: [] });
@@ -207,7 +207,7 @@ function fakeVscode(document, customCore = null) {
       }
     },
     EndOfLine: { LF: 1, CRLF: 2 },
-    CodeActionKind: { SourceOrganizeImports: "source.organizeImports" },
+    CodeActionKind: { SourceOrganizeImports: "source.organizeImports", QuickFix: "quickfix", SourceFixAll: "source.fixAll" },
     CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind; } },
     WorkspaceEdit: class { constructor() { this.edits = []; } replace(uri, range, newText) { this.edits.push({ uri, range, newText }); } },
     TextEdit: {
@@ -341,6 +341,10 @@ function fakeVscode(document, customCore = null) {
           return true;
         },
       },
+      createStatusBarItem() {
+        state.statusBar = { text: "", tooltip: "", show() { this.shown = true; }, hide() { this.shown = false; } };
+        return state.statusBar;
+      },
       showInformationMessage() {},
       showErrorMessage(message) { state.errors.push(message); },
       async showTextDocument(shown) { state.shown = shown; },
@@ -366,7 +370,7 @@ test("extension build copies runtime, schema and user docs without the developme
   const target = join(directory, "dist");
   const files = copyExtensionRuntime(target);
 
-  assert.equal(files.length, 78);
+  assert.equal(files.length, 81);
   assert.equal(fs.existsSync(join(target, "config-paths.generated.cjs")), true);
   for (const hostModule of ["shared", "edits", "config-bridge", "diagnostics", "commands", "providers"]) {
     assert.equal(fs.existsSync(join(target, "host", hostModule + ".cjs")), true, hostModule);
@@ -385,6 +389,8 @@ test("extension build copies runtime, schema and user docs without the developme
     [{ fileMatch: ".fcfmt.json", url: "./dist/fcfmt.schema.json" }]);
   assert.equal(fs.existsSync(join(target, "docs", "STYLE_GUIDE.md")), true);
   assert.equal(fs.existsSync(join(target, "docs", "TROUBLESHOOTING.md")), true);
+  assert.equal(fs.existsSync(join(target, "docs", "LINTING.md")), true);
+  assert.equal(fs.existsSync(join(target, "docs", "LSP.md")), true);
   assert.equal(fs.existsSync(join(target, "docs", "CHANGELOG.md")), true);
   assert.equal(files.some((file) => file.includes("grammar") || file.includes("oracle")), false);
   assert.equal(fs.existsSync(join(target, "core", "grammar")), false);
@@ -457,7 +463,7 @@ test("editor provider and CLI use identical config and output for unsaved text",
     assert.deepEqual(JSON.parse(explained.stdout).provenance, resolveConfig(file).provenance);
     assert.equal(fs.readFileSync(file, "utf8"), "older disk contents");
     assert.equal(editor.state.selector.some((item) => item.language === "ffugclanguage"), true);
-    assert.equal(extensionPackage.contributes.commands.length, 5);
+    assert.equal(extensionPackage.contributes.commands.length, 7);
   } finally {
     editor.dispose();
   }
@@ -1187,6 +1193,150 @@ test("symbols, completions, and definition providers integrate with VS Code host
     const wsSymbols = editor.state.workspaceSymbolProvider.provideWorkspaceSymbols("GetGarden");
     assert.ok(wsSymbols.length >= 1);
     assert.ok(wsSymbols.some((s) => s.name === "GetGardenLaneHeightY"));
+  } finally {
+    editor.dispose();
+  }
+}));
+
+test("lint diagnostics expose rule code/source and provide quick-fix code actions", () => fixture(async (directory) => {
+  const filePath = join(directory, "Unused.fcg");
+  const source = [
+    'import "StdLibrary.fcc" as StdLibrary',
+    'import "./Other.fcg" as Other',
+    '',
+    'graph Demo {',
+    '  func Run() {',
+    '    StdLibrary.Print()',
+    '  }',
+    '}',
+    '',
+  ].join("\n");
+  fs.writeFileSync(filePath, source);
+
+  const document = documentAt(filePath, source);
+  const editor = fakeVscode(document);
+
+  try {
+    editor.state.configuration = { "linter.enabled": true };
+    editor.instance.refreshDiagnostics(document);
+
+    const diags = editor.state.diagnostics.get(document.uri.toString()) ?? [];
+    const unused = diags.find((d) => d.code === "no-unused-imports");
+    assert.ok(unused, "expected no-unused-imports diagnostic");
+    assert.equal(unused.source, "FC Lint");
+    assert.equal(unused.severity, 1); // Warning
+
+    const actions = editor.state.codeActionProvider.provideCodeActions(document, null, {
+      diagnostics: [unused],
+      only: { contains: (kind) => kind === "quickfix" },
+    });
+    assert.equal(actions.length, 1);
+    assert.match(actions[0].title, /Remove unused import/);
+    assert.equal(actions[0].kind, "quickfix");
+    assert.equal(actions[0].isPreferred, true);
+    assert.equal(actions[0].diagnostics[0], unused);
+    const edit = actions[0].edit.edits[0];
+    assert.ok(edit);
+    assert.equal(edit.newText, "");
+
+    // Applying the quick fix removes the unused import line.
+    const applied = applyEdits(source, [{ range: edit.range, newText: edit.newText }], document);
+    assert.ok(!applied.includes('import "./Other.fcg" as Other'));
+    assert.ok(applied.includes('import "StdLibrary.fcc" as StdLibrary'));
+  } finally {
+    editor.dispose();
+  }
+}));
+
+test("status bar reflects active FC document diagnostic state", () => fixture(async (directory) => {
+  const filePath = join(directory, "Broken.fcg");
+  const source = 'import "StdLibrary.fcc" as StdLibrary\n\ngraph Demo {\n  func Run() {\n';
+  fs.writeFileSync(filePath, source);
+  const document = documentAt(filePath, source);
+  const editor = fakeVscode(document);
+
+  try {
+    editor.instance.refreshDiagnostics(document);
+    const status = editor.state.statusBar;
+    assert.ok(status);
+    assert.match(status.text, /FC Format/);
+    // broken file => parse/config error surfaced as error diagnostic
+    assert.match(status.text, /\$\(error\)|error/i);
+  } finally {
+    editor.dispose();
+  }
+}));
+
+test("code action provides fix-all safe lint issues", () => fixture(async (directory) => {
+  const filePath = join(directory, "Unused2.fcg");
+  const source = [
+    'import "StdLibrary.fcc" as StdLibrary',
+    'import "./Other.fcg" as Other',
+    'import "./Other2.fcg" as Other2',
+    '',
+    'graph Demo {',
+    '  func Run() {',
+    '    StdLibrary.Print()',
+    '  }',
+    '}',
+    '',
+  ].join("\n");
+  fs.writeFileSync(filePath, source);
+
+  const document = documentAt(filePath, source);
+  const editor = fakeVscode(document);
+
+  try {
+    editor.state.configuration = { "linter.enabled": true };
+    editor.instance.refreshDiagnostics(document);
+
+    const diags = editor.state.diagnostics.get(document.uri.toString()) ?? [];
+    const unused = diags.filter((d) => d.code === "no-unused-imports");
+    assert.equal(unused.length, 2);
+
+    const actions = editor.state.codeActionProvider.provideCodeActions(document, null, {
+      diagnostics: diags,
+      only: { contains: (kind) => kind === "source.fixAll" },
+    });
+    const fixAll = actions.find((a) => a.kind === "source.fixAll");
+    assert.ok(fixAll, "expected source.fixAll action");
+    assert.equal(fixAll.title, "Fix all safe FC lint issues");
+    assert.equal(fixAll.edit.edits.length, 2);
+
+    let applied = source;
+    for (const e of fixAll.edit.edits) {
+      applied = applied.slice(0, e.range.start.offset ?? document.offsetAt(e.range.start)) + e.newText + applied.slice(e.range.end.offset ?? document.offsetAt(e.range.end));
+    }
+    assert.ok(!applied.includes("Other.fcg"));
+    assert.ok(!applied.includes("Other2.fcg"));
+    assert.ok(applied.includes("StdLibrary"));
+  } finally {
+    editor.dispose();
+  }
+}));
+
+test("initConfig creates .fcfmt.json from resolved config without overwriting", () => fixture(async (directory) => {
+  const filePath = join(directory, "Demo.fcg");
+  fs.writeFileSync(filePath, compact);
+  const document = documentAt(filePath, compact);
+  const editor = fakeVscode(document);
+
+  editor.vscode.workspace.getWorkspaceFolder = () => ({ uri: { fsPath: directory } });
+  editor.vscode.workspace.openTextDocument = async (p) => ({ uri: { fsPath: p }, getText: () => fs.readFileSync(p, "utf8") });
+
+  try {
+    await editor.state.commands.get("fcfmt.initConfig")();
+    const cfgPath = join(directory, ".fcfmt.json");
+    assert.equal(fs.existsSync(cfgPath), true);
+    const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    assert.equal(typeof cfg.printWidth, "number");
+    assert.equal(cfg.$schema, "./node_modules/fc-format/schema.json");
+
+    // does not overwrite
+    fs.writeFileSync(cfgPath, '{"printWidth": 77}\n', "utf8");
+    await editor.state.commands.get("fcfmt.initConfig")();
+    const cfg2 = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    assert.equal(cfg2.printWidth, 77);
   } finally {
     editor.dispose();
   }

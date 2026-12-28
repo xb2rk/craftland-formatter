@@ -62,7 +62,7 @@
       "tier": "A",
       "officialOverlap": "possible",
       "stockCode": "Error_PackageAliasDuplicate",
-      "fixable": false
+      "fixable": true
     },
     {
       "id": "no-empty-block",

@@ -1,6 +1,6 @@
-# FC Format v5 — Installation and Usage Guide
+# FC Format — Installation and Usage Guide
 
-This guide explains how to install, configure, verify, rebuild, and use the **FC Format v5** VS Code extension for Craftland `.fcg` and `.fcc` files.
+This guide explains how to install, configure, verify, rebuild, and use the **FC Format** VS Code extension for Craftland `.fcg` and `.fcc` files.
 
 ---
 
@@ -8,7 +8,7 @@ This guide explains how to install, configure, verify, rebuild, and use the **FC
 
 The extension is already compiled and packaged as a standalone VSIX file:
 
-- **VSIX Path**: [`extension/fc-format-v5-vscode-1.0.2.vsix`](extension/fc-format-v5-vscode-1.0.2.vsix)
+- **VSIX Path**: [`extension/fc-format-vscode-2.0.2.vsix`](extension/fc-format-vscode-2.0.2.vsix)
 - **Version**: `1.0.2`
 - **Dependencies**: None. The VSIX includes its complete JavaScript runtime (`extension/dist/`) and needs no external `node_modules` or global Node.js installation in the editor.
 
@@ -17,14 +17,14 @@ The extension is already compiled and packaged as a standalone VSIX file:
 2. Open the **Extensions view** (`Ctrl+Shift+X` on Windows/Linux, `Cmd+Shift+X` on macOS).
 3. Click the three dots menu (**⋯**) at the top right of the Extensions pane.
 4. Select **Install from VSIX…**.
-5. Browse to `extension/fc-format-v5-vscode-1.0.2.vsix` and click **Install**.
+5. Browse to `extension/fc-format-vscode-2.0.2.vsix` and click **Install**.
 6. When prompted, reload or restart the editor.
 
 ### Method B: Install via Terminal / CLI
 Run the standard VS Code command line installer:
 
 ~~~sh
-code --install-extension extension/fc-format-v5-vscode-1.0.2.vsix
+code --install-extension extension/fc-format-vscode-2.0.2.vsix
 ~~~
 
 *(For Cursor, use `cursor --install-extension ...`; for VS Code Insiders, use `code-insiders --install-extension ...`)*.
@@ -33,12 +33,12 @@ code --install-extension extension/fc-format-v5-vscode-1.0.2.vsix
 
 ## 2. Editor Configuration (`settings.json`)
 
-To set FC Format v5 as the default formatter and enable automatic formatting on save, add the following to your VS Code User or Workspace `settings.json`:
+To set FC Format as the default formatter and enable automatic formatting on save, add the following to your VS Code User or Workspace `settings.json`:
 
 ~~~json
 {
   "[ffugclanguage]": {
-    "editor.defaultFormatter": "fc-format.fc-format-v5-vscode",
+    "editor.defaultFormatter": "craftland-community.fc-format-vscode",
     "editor.formatOnSave": true
   },
   "files.associations": {
@@ -57,7 +57,7 @@ To set FC Format v5 as the default formatter and enable automatic formatting on 
 
 ### A. Format Entire Document
 - **Shortcut**: `Shift + Alt + F` (Windows/Linux) or `Shift + Option + F` (macOS).
-- **Command Palette** (`Ctrl+Shift+P`): Run **FC Format v5: Format Document**.
+- **Command Palette** (`Ctrl+Shift+P`): Run **FC Format: Format Document**.
 - **On Save**: Automatically formats when saving if `"editor.formatOnSave": true` is enabled.
 
 ### B. Format Selected Code (Range Formatting)
@@ -71,11 +71,11 @@ To set FC Format v5 as the default formatter and enable automatic formatting on 
 
 ### C. Preview Formatting (Safe Diff View)
 - Open any `.fcg` or `.fcc` file.
-- Press `Ctrl+Shift+P` and select **FC Format v5: Preview Formatting**.
+- Press `Ctrl+Shift+P` and select **FC Format: Preview Formatting**.
 - Opens a side-by-side read-only diff comparing your current buffer with the proposed formatted output without making any changes to disk.
 
 ### D. Explain Configuration
-- Press `Ctrl+Shift+P` and select **FC Format v5: Explain Configuration**.
+- Press `Ctrl+Shift+P` and select **FC Format: Explain Configuration**.
 - Opens a JSON document displaying all resolved style options, their provenance (default vs `.editorconfig` vs `.fcfmt.json` vs file overrides), and whether the file is currently ignored.
 
 ---
@@ -174,11 +174,11 @@ A `.vsix` file is an Open Packaging Convention (OPC) zip archive. You can inspec
 
 ~~~powershell
 # View archive contents without extracting
-pwsh -Command "[System.IO.Compression.ZipFile]::OpenRead('extension/fc-format-v5-vscode-1.0.2.vsix').Entries | Select-Object FullName, Length"
+pwsh -Command "[System.IO.Compression.ZipFile]::OpenRead('extension/fc-format-vscode-2.0.2.vsix').Entries | Select-Object FullName, Length"
 ~~~
 
 Or extract it manually:
-1. Rename `fc-format-v5-vscode-1.0.2.vsix` to `fc-format-v5-vscode-1.0.2.zip`.
+1. Rename `fc-format-vscode-2.0.2.vsix` to `fc-format-vscode-2.0.2.zip`.
 2. Extract the zip archive. Inside the `extension/` folder you will find:
    - `package.json`: Extension manifest and configuration definitions.
    - `dist/extension.cjs`: VS Code extension entry point.
@@ -191,8 +191,8 @@ Or extract it manually:
 
 | Symptom | Cause | Solution |
 |---|---|---|
-| **"Configure Default Formatter..." prompt appears** | No default formatter is assigned for FC files. | Select **FC Format v5**, or add `"[ffugclanguage]": { "editor.defaultFormatter": "fc-format.fc-format-v5-vscode" }` to `settings.json`. |
+| **"Configure Default Formatter..." prompt appears** | No default formatter is assigned for FC files. | Select **FC Format**, or add `"[ffugclanguage]": { "editor.defaultFormatter": "craftland-community.fc-format-vscode" }` to `settings.json`. |
 | **Formatting does nothing on save** | The active file has a syntax error or is matched by `.fcfmtignore`. | Check the **Problems** tab (`Ctrl+Shift+M`) for parser diagnostics, or run **Explain Configuration** to check if the file is ignored. |
-| **EOL warning reported in Problems tab** | File line endings (CRLF vs LF) differ from configured `endOfLine`. | Press `Ctrl+Shift+P` and run **FC Format v5: Format Document** once to convert the buffer line endings, then save. |
+| **EOL warning reported in Problems tab** | File line endings (CRLF vs LF) differ from configured `endOfLine`. | Press `Ctrl+Shift+P` and run **FC Format: Format Document** once to convert the buffer line endings, then save. |
 | **Changes not visible after installing new VSIX** | VS Code cached the previous extension version in memory. | Press `Ctrl+Shift+P` and run **Developer: Reload Window**. |
 | **Selection formatting changes surrounding lines** | Selection range crossed statement boundaries. | Range formatting automatically expands to full line boundaries to preserve valid syntax layout. |

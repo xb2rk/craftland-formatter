@@ -203,6 +203,36 @@ function positionAt(source, offset) {
  * @param {object | null} [index] WorkspaceIndex for cross-file rules.
  * @returns {{ parseResult: object, lintResult: object }}
  */
+/**
+ * Apply non-overlapping safe lint fixes to source text.
+ * Returns the fixed text and the number of fixes applied.
+ * @param {string} sourceText
+ * @param {readonly LintDiagnostic[]} diagnostics
+ * @returns {{ output: string, applied: number }}
+ */
+export function applySafeLintFixes(sourceText, diagnostics) {
+  const fixes = [];
+  for (const diag of diagnostics ?? []) {
+    const fix = diag?.fix;
+    if (!fix || fix.applicability !== "safe") continue;
+    if (typeof fix.start !== "number" || typeof fix.end !== "number") continue;
+    if (fix.start < 0 || fix.end < fix.start || fix.end > sourceText.length) continue;
+    fixes.push({ start: fix.start, end: fix.end, text: String(fix.text ?? "") });
+  }
+  // Sort descending; skip overlaps to avoid corrupting offsets.
+  fixes.sort((a, b) => b.start - a.start || b.end - a.end);
+  let output = sourceText;
+  let applied = 0;
+  let lastStart = Number.POSITIVE_INFINITY;
+  for (const fix of fixes) {
+    if (fix.end > lastStart) continue; // overlaps a previously applied fix
+    output = output.slice(0, fix.start) + fix.text + output.slice(fix.end);
+    lastStart = fix.start;
+    applied += 1;
+  }
+  return { output, applied };
+}
+
 export function lintSource(sourceText, options = {}, filePath = undefined, index = null) {
   const kind = filePath && filePath.endsWith(".fcc") ? "fcc" : "fcg";
   const lexed = lexSource(sourceText);

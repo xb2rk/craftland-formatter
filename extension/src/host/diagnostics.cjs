@@ -6,11 +6,11 @@ const { isFcDocument } = require("./shared.cjs");
 /**
  * Diagnostic collection lifecycle: debounced refresh per document,
  * version-guarded scheduling (a timer captured for version N never
- * publishes over newer text — it reschedules instead), stale entries
+ * publishes over newer text - it reschedules instead), stale entries
  * cleared on close/ignore, and an optional log sink for the output
  * channel.
  */
-function createDiagnostics({ vscode, core, configResolver, delayMs = 200, log = null }) {
+function createDiagnostics({ vscode, core, configResolver, delayMs = 200, log = null, onPublish = null }) {
   const collection = vscode.languages.createDiagnosticCollection("fcfmt");
   const timers = new Map();
 
@@ -19,23 +19,42 @@ function createDiagnostics({ vscode, core, configResolver, delayMs = 200, log = 
     const start = Math.max(0, Math.min(issue.start ?? 0, length));
     const end = Math.max(start, Math.min(issue.end ?? start + 1, length));
     const range = new vscode.Range(document.positionAt(start), document.positionAt(end));
-    const severity = issue.severity === "warning"
+    const severity = issue.severity === "warning" || issue.severity === "warn"
       ? (vscode.DiagnosticSeverity?.Warning ?? 1)
       : issue.severity === "information"
       ? (vscode.DiagnosticSeverity?.Information ?? 2)
       : (vscode.DiagnosticSeverity?.Error ?? 0);
     const diagnostic = new vscode.Diagnostic(range, issue.message, severity);
-    diagnostic.source = "FC Format";
-    diagnostic.code = issue.code ?? "config-error";
+    diagnostic.source = issue.ruleId ? "FC Lint" : "FC Format";
+    const code = issue.code ?? issue.ruleId ?? "config-error";
+    diagnostic.code = code;
+    if (issue.ruleId && vscode.Uri?.file) {
+      try {
+        const path = require("node:path");
+        const docs = path.resolve(__dirname, "..", "docs", "LINTING.md");
+        diagnostic.codeDescription = { href: vscode.Uri.file(docs) };
+      } catch {
+        // no codeDescription
+      }
+    }
+    if (issue.fix && typeof issue.fix === "object") {
+      diagnostic.fcFix = issue.fix;
+    }
+    if (issue.ruleId) {
+      diagnostic.fcRuleId = issue.ruleId;
+    }
     return diagnostic;
   }
 
   function publish(document, issues) {
-    collection.set(document.uri, issues.map((issue) => toDiagnostic(document, issue)));
+    const diagnostics = issues.map((issue) => toDiagnostic(document, issue));
+    collection.set(document.uri, diagnostics);
+    onPublish?.(document, diagnostics, issues);
   }
 
   function clear(document) {
     collection.delete(document.uri);
+    onPublish?.(document, [], []);
   }
 
   function refresh(document) {
@@ -49,6 +68,7 @@ function createDiagnostics({ vscode, core, configResolver, delayMs = 200, log = 
 
       if (config.ignored) {
         collection.delete(document.uri);
+        onPublish?.(document, [], [], { ignored: true });
         return;
       }
 

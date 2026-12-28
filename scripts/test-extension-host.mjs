@@ -22,7 +22,7 @@ try {
   const userSettings = join(runRoot, "user", "User");
   mkdirSync(userSettings, { recursive: true });
   writeFileSync(join(userSettings, "settings.json"), JSON.stringify({
-    "editor.defaultFormatter": "craftland-community.fc-format-v5-vscode",
+    "editor.defaultFormatter": "craftland-community.fc-format-vscode",
     "editor.formatOnSave": true,
   }));
 

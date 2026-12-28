@@ -1,0 +1,10 @@
+import "./Z.fcg" as Z
+import "StdLibrary.fcc" as StdLibrary
+import "../A.fcg" as A
+
+graph Demo{
+func Run(){
+var x=1+2
+if x>0{Do(x)}
+}
+}
