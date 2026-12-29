@@ -234,6 +234,70 @@ class Parser {
     return this.at("func") && this.peek(1)?.text === "(";
   }
 
+  /**
+   * True when a `func(...)`/`async func(...)` starting here is an anonymous function literal
+   * (has a `{` body). If no body follows the signature, it's a function TYPE.
+   */
+  anonymousFunctionHasBody() {
+    const tokens = this.stream.tokens;
+    let i = this.stream.index;
+    if (tokens[i]?.text === "async") i += 1;
+    if (tokens[i]?.text !== "func") return false;
+    i += 1;
+    if (tokens[i]?.text !== "(") return false;
+    // scan to matching ')'
+    let depth = 0;
+    let sawOpen = false;
+    for (; i < tokens.length; i += 1) {
+      const t = tokens[i].text;
+      if (t === "(") { depth += 1; sawOpen = true; }
+      else if (t === ")") {
+        depth -= 1;
+        if (sawOpen && depth === 0) { i += 1; break; }
+      }
+    }
+    // optional return type: if next starts a type and is not '{', skip one type
+    if (i < tokens.length && tokens[i].text !== "{" && this.startsType(tokens[i])) {
+      i = this.skipTypeTokens(tokens, i);
+    }
+    return tokens[i]?.text === "{";
+  }
+
+  /** Skip over a type token sequence starting at i (best-effort, conservative). */
+  skipTypeTokens(tokens, i) {
+    if (i >= tokens.length) return i;
+    const t = tokens[i];
+    if (t.text === "func" || (t.text === "async" && tokens[i + 1]?.text === "func")) {
+      if (tokens[i].text === "async") i += 1; // async
+      i += 1; // func
+      // skip signature
+      let depth = 0; let sawOpen = false;
+      for (; i < tokens.length; i += 1) {
+        const x = tokens[i].text;
+        if (x === "(") { depth += 1; sawOpen = true; }
+        else if (x === ")") { depth -= 1; if (sawOpen && depth === 0) { i += 1; break; } }
+      }
+      // optional return type
+      if (i < tokens.length && tokens[i].text !== "{" && tokens[i].text !== "," && tokens[i].text !== ")" && tokens[i].text !== ">" && this.startsType(tokens[i])) {
+        i = this.skipTypeTokens(tokens, i);
+      }
+      return i;
+    }
+    // name / dotted name
+    if (!this.isNameToken(t) && !TYPE_KINDS.has(t.kind)) return i;
+    i += 1;
+    while (i + 1 < tokens.length && tokens[i].text === "." && this.isNameToken(tokens[i + 1])) i += 2;
+    // generic args
+    if (i < tokens.length && tokens[i].text === "<") {
+      let depth = 0;
+      for (; i < tokens.length; i += 1) {
+        if (tokens[i].text === "<") depth += 1;
+        else if (tokens[i].text === ">") { depth -= 1; if (depth === 0) { i += 1; break; } }
+      }
+    }
+    return i;
+  }
+
   // ---- file level (GRAMMAR §3) -----------------------------------------
 
   parseFile() {
@@ -461,6 +525,8 @@ class Parser {
       this.fail(C.ExpectedImportTarget, "Expected a string path or a name after 'import'.", first);
     }
     this.seenImport = true;
+    // Real-world corpus compatibility: tolerate optional trailing semicolon on imports.
+    if (this.at(";")) { this.take(); end = this.previous().end; }
     return createNode(N.Import, start.start, end, []);
   }
 
@@ -571,6 +637,8 @@ class Parser {
       this.take();
       children.push(this.readExpression({ callUsage: "value" }));
     }
+    // Real-world corpus compatibility: tolerate optional trailing semicolon on field/property decls.
+    if (this.at(";")) this.take();
     return createNode(kind, start, this.previous()?.end ?? name.end, children);
   }
 
@@ -725,6 +793,8 @@ class Parser {
     const params = this.parseParameterList(true);
     const children = [...decorators, params];
     if (this.at("{")) children.push(this.parseBlock(N.CodeBlock));
+    // Real-world corpus compatibility: tolerate optional trailing semicolon on event decls.
+    if (this.at(";")) this.take();
     void options;
     return createNode(N.EventListener, start, this.previous()?.end ?? params.end, children);
   }
@@ -947,9 +1017,13 @@ class Parser {
     if (head.text === "while") return this.parseWhile();
     if (head.text === "for") return this.parseFor();
     if (head.text === "(") {
-      // Oracle-verified: a statement may not start with a parenthesized
-      // expression (`(a + b)` / `(Draw())` are rejected by 1.12.0), despite
-      // the older GRAMMAR §7.3 note. Grouping remains fine mid-expression.
+      // Oracle-verified: a bare parenthesized expression statement (`(a + b)` / `(Draw())`) is rejected.
+      // But real-world code uses parenthesized cast lvalues like `(x as T)[k] = v`.
+      // Parse permissively, then reject only non-assignment statement forms.
+      const startIndex = this.stream.index;
+      const expr = this.readExpression({ callUsage: this.statementCallUsage(), allowPostfixEnd: true });
+      const stmt = this.classifyExpressionStatement(expr, startIndex, this.stream.index);
+      if (stmt.kind === N.Assignment || stmt.kind === N.FunctionPointAssignment) return stmt;
       this.fail(C.UnexpectedStatementStart, "Unexpected '(' at the start of a statement.", head);
     }
     if (INVALID_STATEMENT_STARTS.has(head.text)) {
@@ -1199,7 +1273,12 @@ class Parser {
       }
       lastWasGenericClose = false;
       if (this.isAnonymousFunctionStart()) {
-        children.push(this.parseAnonymousFunction());
+        // func(...) with a body => anonymous function literal; without body => function type.
+        if (this.anonymousFunctionHasBody()) {
+          children.push(this.parseAnonymousFunction());
+        } else {
+          children.push(this.parseFuncType());
+        }
         last = this.previous();
         continue;
       }
@@ -1715,7 +1794,12 @@ class Parser {
         this.fail(C.LeadingContinuation, "Move the operator or separator to the previous line.", token);
       }
       if (this.isAnonymousFunctionStart()) {
-        children.push(this.parseAnonymousFunction());
+        // func(...) with a body => anonymous function literal; without body => function type.
+        if (this.anonymousFunctionHasBody()) {
+          children.push(this.parseAnonymousFunction());
+        } else {
+          children.push(this.parseFuncType());
+        }
         prevToken = this.previous();
         continue;
       }

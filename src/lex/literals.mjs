@@ -235,8 +235,12 @@ function scanDecimalFamily(source, start) {
 
 /**
  * Find the end of a single- or double-quoted literal. Escaped characters
- * never close the literal; an unescaped line break ends the scan unclosed
- * (the break itself is not consumed, matching oracle recovery).
+ * never close the literal.
+ *
+ * Raw line breaks are consumed when a matching closing quote exists later in
+ * the source (matches pinned Craftland extension parser behavior for multiline
+ * quoted strings). If no closing quote exists ahead, break at the line break
+ * for recovery (keeps the newline as trivia, matching legacy lexer recovery).
  * @param {string} source @param {number} start @param {string} quote
  * @returns {{ end: number, closed: boolean }}
  */
@@ -249,10 +253,30 @@ export function scanQuotedEnd(source, start, quote) {
       continue;
     }
     if (ch === quote) return { end: end + 1, closed: true };
-    if (isLineBreakChar(ch)) break;
+    if (isLineBreakChar(ch)) {
+      if (hasClosingQuoteAhead(source, end, quote)) {
+        end += 1;
+        continue;
+      }
+      break;
+    }
     end += 1;
   }
   return { end, closed: false };
+}
+
+/**
+ * Heuristic lookahead: is there an unescaped closing quote before EOF?
+ * Used only for recovery decision at raw newlines.
+ * @param {string} source @param {number} start @param {string} quote
+ */
+function hasClosingQuoteAhead(source, start, quote) {
+  for (let i = start; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "\\") { i += Math.min(ESCAPE_SEQUENCE_LENGTH - 1, source.length - 1 - i); continue; }
+    if (ch === quote) return true;
+  }
+  return false;
 }
 
 /**

@@ -103,6 +103,8 @@ export function separator(source, style, previous, current, owner, beforePreviou
   if (current.node && BLOCK_KINDS.has(current.node.kind)) return spaceText;
 
   if (current.node?.kind === "Parenthesized") {
+    // GRAMMAR §8.5: typeof attaches to '(' with no space.
+    if (left === "typeof") return emptyText;
     return PAREN_LEFT_SIGNS.has(left) ? emptyText : spaceText;
   }
 
