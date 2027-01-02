@@ -309,7 +309,7 @@ test("accepts the target corpus when a corpus directory is configured", (t) => {
     process.env.FC_FORMAT_CORPUS_DIR,
     process.env.FC_CORPUS_DIR,
     join(packageRoot, "..", "..", "Assets", "Scripts"),
-    home ? join(home, ".vscode", "extensions", "craftlandstudio.ffugclanguage-1.12.0", "library", "release") : null,
+    home ? join(home, ".vscode", "extensions", "craftlandstudio.ffugclanguage-" + JSON.parse(readFileSync(new URL("../grammar/baseline.json", import.meta.url), "utf8")).version, "library", "release") : null,
   ].filter(Boolean).map((p) => resolve(p));
 
   const files = [...new Set(candidates.flatMap(collectFcFiles))];

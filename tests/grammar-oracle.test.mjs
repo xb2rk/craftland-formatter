@@ -14,7 +14,9 @@ const importLine = 'import "StdLibrary.fcc" as StdLibrary\n';
 test("loads exactly the pinned parser inventory", (t) => {
   if (!ORACLE_AVAILABLE) return t.skip("Craftland extension bundle not available (headless environment)");
   const metadata = grammarMetadata();
-  assert.equal(metadata.baseline.version, "1.12.0");
+  const pinned = JSON.parse(readFileSync(new URL("../grammar/baseline.json", import.meta.url), "utf8"));
+  assert.equal(metadata.baseline.version, pinned.version);
+  assert.equal(metadata.baseline.sha256, pinned.sha256);
   assert.equal(metadata.ruleNames.length, 126);
   assert.equal(metadata.ruleNames[44], "graphFile");
   assert.equal(metadata.ruleNames[71], "switchStmt");

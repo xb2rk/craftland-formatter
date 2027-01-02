@@ -1,6 +1,6 @@
 /**
- * Generated token spellings from Craftland extension 1.12.0.
- * Bundle SHA-256: ff9fb9762d1e35ed29d0d93ef79e80785e74aa76f442313c0db2b740a1f17926
+ * Generated token spellings from Craftland extension 1.12.1.
+ * Bundle SHA-256: 815ffb928fd875e4385c61eeb68f7793831e96af01f023dadfe3ac939a5734c6
  * Regenerate with node scripts/gen-lexicon.mjs.
  */
 export const KEYWORDS = Object.freeze({

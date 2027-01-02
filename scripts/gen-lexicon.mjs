@@ -12,8 +12,14 @@ let oracle;
 try {
   oracle = loadExtensionOracle();
 } catch (error) {
-  if (process.argv.includes("--check")) {
-    console.log("Lexicon check skipped: " + error.message);
+  // A missing bundle is a legitimate headless/CI state and
+  // may skip; a present-but-mismatched bundle (hash drift,
+  // changed entry shape, rule-count change) is a real
+  // regression signal and must fail even under --check.
+  const bundleAbsent =
+    error.message.includes("not found") || error.message.includes("is not installed");
+  if (process.argv.includes("--check") && bundleAbsent) {
+    console.log("Lexicon check skipped (no bundle): " + error.message);
     process.exit(0);
   }
   throw error;
